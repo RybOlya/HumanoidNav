@@ -36,6 +36,15 @@ import isaaclab_tasks.manager_based.navigation.mdp as mdp
 from isaaclab_tasks.manager_based.locomotion.velocity.config.g1.flat_env_cfg import G1FlatEnvCfg
 
 # ---------------------------------------------------------------------------
+# Tunable knobs – the only file the autoresearch loop changes.
+# ---------------------------------------------------------------------------
+import importlib, os as _os, sys as _sys
+_RESEARCH_DIR = _os.path.join(_os.path.dirname(__file__), *[".."] * 7, "research")
+if _RESEARCH_DIR not in _sys.path:
+    _sys.path.insert(0, _RESEARCH_DIR)
+import nav_knobs as _K
+
+# ---------------------------------------------------------------------------
 # Low-level env config (walker)
 # ---------------------------------------------------------------------------
 LOW_LEVEL_ENV_CFG = G1FlatEnvCfg()
@@ -234,10 +243,9 @@ class ActionsCfg:
         low_level_decimation=4,
         low_level_actions=LOW_LEVEL_ENV_CFG.actions.joint_pos,
         low_level_observations=LOW_LEVEL_ENV_CFG.observations.policy,
-        # Published Isaac-Velocity-Flat-G1 command ranges:
-        # vx ∈ [0, 1], vy ∈ [-0.5, 0.5], wz ∈ [-1, 1].
-        low_level_cmd_clip=[1.0, 0.5, 1.0],
-        low_level_cmd_min=[0.0, -0.5, -1.0],
+        # Command clip from knobs (walker training range).
+        low_level_cmd_clip=_K.CMD_CLIP_MAX,
+        low_level_cmd_min=_K.CMD_CLIP_MIN,
     )
 
 
@@ -264,37 +272,36 @@ class ObservationsCfg:
 
 @configclass
 class RewardsCfg:
-    """Rewards: reach pose goal, penalise heading error, penalise falls."""
+    """Rewards: reach pose goal, penalise heading error, penalise falls.
 
-    termination_penalty = RewTerm(func=mdp.is_terminated, weight=-50.0)
+    Weights come from research/nav_knobs.py.
+    """
 
-    # Coarse signal from far: std=2.0 gives a gradient from up to 4m away.
-    # Gives the policy a non-zero learning signal even when spawning far from goal.
+    termination_penalty = RewTerm(
+        func=mdp.is_terminated, weight=_K.TERM_PENALTY_WEIGHT
+    )
+
     position_tracking = RewTerm(
         func=mdp.position_command_error_tanh,
-        weight=1.0,
-        params={"std": 2.0, "command_name": "pose_command"},
+        weight=_K.POS_TRACK_WEIGHT,
+        params={"std": _K.POS_TRACK_STD, "command_name": "pose_command"},
     )
 
-    # Fine signal for the last meter — teaches precise stopping.
     position_tracking_fine_grained = RewTerm(
         func=mdp.position_command_error_tanh,
-        weight=0.5,
-        params={"std": 0.2, "command_name": "pose_command"},
+        weight=_K.POS_TRACK_FINE_WEIGHT,
+        params={"std": _K.POS_TRACK_FINE_STD, "command_name": "pose_command"},
     )
 
-    # Gentle nudge to prevent pure stand-still strategy.
-    # weight=0.05: enough to break the trap, NOT enough to override position tracking.
-    # (0.3 was too strong — policy sent max velocity every step and fell in 0.87s)
+    # forward_velocity: set to None in knobs to disable.
     forward_velocity = RewTerm(
         func=mdp.base_forward_vel,
-        weight=0.05,
+        weight=_K.FORWARD_VEL_WEIGHT if _K.FORWARD_VEL_WEIGHT is not None else 0.0,
     )
 
-    # Heading alignment — small penalty for facing away from goal.
     orientation_tracking = RewTerm(
         func=mdp.heading_command_error_abs,
-        weight=-0.05,
+        weight=_K.HEADING_WEIGHT,
         params={"command_name": "pose_command"},
     )
 

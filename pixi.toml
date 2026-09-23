@@ -74,6 +74,11 @@ demo-g1 = { cmd = "./scripts/isaacsim_python.sh scripts/g1_locomotion_demo.py --
 train-nav-g1-room = { cmd = "./scripts/isaacsim_python.sh external/IsaacLab/scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-Navigation-Room-G1-v0 --num_envs 64" }
 play-nav-g1-room  = { cmd = "./scripts/isaacsim_python.sh external/IsaacLab/scripts/reinforcement_learning/play.py  --rl_library rsl_rl --task Isaac-Navigation-Room-G1-Play-v0 --num_envs 1 --real-time --use_pretrained_checkpoint --viz kit" }
 
+# Autoresearch short run: 300 iterations, 64 envs, headless.
+# Used by the research loop in research/program.md.
+# Override max_iterations: pixi run train-nav-search --max_iterations 800
+train-nav-search = { cmd = "./scripts/isaacsim_python.sh external/IsaacLab/scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-Navigation-Room-G1-v0 --num_envs 64 --headless --max_iterations 300" }
+
 # Export a trained G1 flat checkpoint to TorchScript for use in nav training.
 # Usage: pixi run export-g1 --checkpoint logs/rsl_rl/g1_flat/<run>/model_2999.pt
 export-g1 = { cmd = "./scripts/isaacsim_python.sh scripts/export_g1_policy.py" }

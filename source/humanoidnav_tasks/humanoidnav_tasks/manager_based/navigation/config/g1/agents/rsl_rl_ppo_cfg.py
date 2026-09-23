@@ -1,43 +1,56 @@
 """PPO runner config for the G1 room-navigation task.
 
-Network: small MLP (128×128) matching Anymal nav baseline.
+Network: small MLP matching the ANYmal nav baseline.
 Obs dim: 10 (base_lin_vel 3, projected_gravity 3, pose_command 4).
+
+All tunable parameters are imported from research/nav_knobs.py so the
+autoresearch loop only needs to edit that one file.
 """
 
-from isaaclab.utils.configclass import configclass
+import os
+import sys
 
+from isaaclab.utils.configclass import configclass
 from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
+
+# ---------------------------------------------------------------------------
+# Import nav_knobs from research/ (works regardless of cwd).
+# ---------------------------------------------------------------------------
+_RESEARCH_DIR = os.path.join(os.path.dirname(__file__), *[".."] * 8, "research")
+if _RESEARCH_DIR not in sys.path:
+    sys.path.insert(0, _RESEARCH_DIR)
+import nav_knobs as _K  # noqa: E402
 
 
 @configclass
 class G1RoomNavPPORunnerCfg(RslRlOnPolicyRunnerCfg):
-    num_steps_per_env = 8
-    max_iterations = 1500
-    save_interval = 50
-    experiment_name = "g1_room_nav"
+    num_steps_per_env = _K.NUM_STEPS_PER_ENV
+    max_iterations    = _K.MAX_ITERATIONS
+    save_interval     = _K.SAVE_INTERVAL
+    experiment_name   = "g1_room_nav"
 
     actor = RslRlMLPModelCfg(
-        hidden_dims=[128, 128],
+        hidden_dims=_K.ACTOR_HIDDEN_DIMS,
         activation="elu",
         obs_normalization=False,
-        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.5),
+        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=_K.INIT_STD),
     )
     critic = RslRlMLPModelCfg(
-        hidden_dims=[128, 128],
+        hidden_dims=_K.CRITIC_HIDDEN_DIMS,
         activation="elu",
         obs_normalization=False,
     )
     algorithm = RslRlPpoAlgorithmCfg(
-        value_loss_coef=1.0,
+        value_loss_coef=_K.VALUE_LOSS_COEF,
         use_clipped_value_loss=True,
-        clip_param=0.2,
-        entropy_coef=0.005,
-        num_learning_epochs=4,
-        num_mini_batches=4,
-        learning_rate=3.0e-4,       # was 1e-3; value_loss=624 means critic is diverging
+        clip_param=_K.CLIP_PARAM,
+        entropy_coef=_K.ENTROPY_COEF,
+        num_learning_epochs=_K.NUM_LEARNING_EPOCHS,
+        num_mini_batches=_K.NUM_MINI_BATCHES,
+        learning_rate=_K.LEARNING_RATE,
         schedule="adaptive",
-        gamma=0.99,
-        lam=0.95,
-        desired_kl=0.01,
-        max_grad_norm=0.5,          # was 1.0; tighter to prevent gradient explosions
+        gamma=_K.GAMMA,
+        lam=_K.LAM,
+        desired_kl=_K.DESIRED_KL,
+        max_grad_norm=_K.MAX_GRAD_NORM,
     )
