@@ -34,7 +34,7 @@ FORWARD_VEL_WEIGHT: float | None = 0.05
 
 # Heading alignment penalty.  Negative = penalise facing away from goal.
 # ANYmal nav uses -0.2.  Previous G1 run used -0.05.
-HEADING_WEIGHT: float = -0.05
+HEADING_WEIGHT: float = -0.2
 
 # ---------------------------------------------------------------------------
 # Low-level velocity clip
