@@ -1,0 +1,82 @@
+[workspace]
+authors = ["Olha Rybenchuk <orybe@softserveinc.com>"]
+channels = ["conda-forge"]
+name = "HumanoidNav"
+platforms = ["linux-64"]
+version = "0.1.0"
+description = "RL Navigation and Whole-Body Control for G1 in Digital Twin"
+
+
+
+[dependencies]
+python = "3.12.*"
+pip = "*"
+git = "*"
+cmake = "*"
+ninja = "*"
+pkg-config = "*"
+setuptools = "*"
+wheel = "*"
+numpy = "<2"
+scipy = "*"
+matplotlib = "*"
+tensorboard = "*"
+imageio = "*"
+opencv = "*"
+open3d = "*"
+
+[pypi-options]
+no-build-isolation = ["gsplat"]
+
+[pypi-dependencies]
+gsplat = ">=1.4"
+rsl-rl-lib = ">=2.2"
+hydra-core = ">=1.3.7, <2"
+
+[activation.env]
+ISAACSIM_PATH = "/home/orybe/isaacsim"
+ISAAC_PATH = "/home/orybe/isaacsim"
+# Local mirror of NVIDIA S3 Nucleus assets so pretrained policies load without live S3 access.
+# retrieve_file_path() checks os.path.isfile() first; if the path is local it returns immediately.
+ISAACLAB_NUCLEUS_DIR = "/home/orybe/HumanoidNav/assets/nucleus_mirror"
+
+[tasks]
+python = "python"
+check-python = "python --version"
+check-gpu = "python -c 'import torch; print(torch.__version__); print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else \"no CUDA\")'"
+isaacsim-python = { cmd = "./scripts/isaacsim_python.sh" }
+install-isaaclab-rl = "pip install -e external/IsaacLab/source/isaaclab_rl"
+
+# ---------- navigation tasks ----------
+# Watch Anymal-C navigate to pose goals on screen (pretrained policies cached locally).
+# --experience points to a local kit file: same as isaaclab.python.kit but without the
+# isaacsim.robot.policy.examples extension (which pulls omni.isaac.ml_archive, excluded in Pixi).
+play-nav-anymal = { cmd = "./scripts/isaacsim_python.sh external/IsaacLab/scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-Navigation-Flat-Anymal-C-Play-v0 --num_envs 4 --real-time --use_pretrained_checkpoint --viz kit" }
+
+# Train the high-level nav policy headless (mesh only, many envs).
+train-nav-anymal = { cmd = "./scripts/isaacsim_python.sh external/IsaacLab/scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-Navigation-Flat-Anymal-C-v0 --num_envs 128" }
+
+# G1 walker training (needed before G1 room-nav).
+train-g1-flat = { cmd = "./scripts/isaacsim_python.sh external/IsaacLab/scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-Velocity-Flat-G1-v0 --num_envs 64  --viz kit" }
+
+# Play G1 walker on screen (random velocity commands; shows walking quality).
+play-g1-flat = { cmd = "./scripts/isaacsim_python.sh external/IsaacLab/scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-Velocity-Flat-G1-Play-v0 --num_envs 4 --real-time --viz kit" }
+
+# Interactive keyboard demo: click a robot, drive with arrow keys.
+# Usage: pixi run demo-g1 --checkpoint logs/rsl_rl/g1_flat/<run>/model_3000.pt
+demo-g1 = { cmd = "./scripts/isaacsim_python.sh scripts/g1_locomotion_demo.py --viz kit" }
+
+# G1 room-navigation. The frozen walker is NVIDIA's published
+# Isaac-Velocity-Flat-G1-v0 policy (assets/policies/isaac_velocity_flat_g1_policy.pt).
+# Override with HUMANOIDNAV_G1_POLICY if you want a different TorchScript walker.
+#   pixi run train-nav-g1-room
+#   pixi run play-nav-g1-room
+train-nav-g1-room = { cmd = "./scripts/isaacsim_python.sh external/IsaacLab/scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-Navigation-Room-G1-v0 --num_envs 64" }
+play-nav-g1-room  = { cmd = "./scripts/isaacsim_python.sh external/IsaacLab/scripts/reinforcement_learning/play.py  --rl_library rsl_rl --task Isaac-Navigation-Room-G1-Play-v0 --num_envs 1 --real-time --use_pretrained_checkpoint --viz kit" }
+
+# Export a trained G1 flat checkpoint to TorchScript for use in nav training.
+# Usage: pixi run export-g1 --checkpoint logs/rsl_rl/g1_flat/<run>/model_2999.pt
+export-g1 = { cmd = "./scripts/isaacsim_python.sh scripts/export_g1_policy.py" }
+
+# Install project tasks package (run once, or after adding new packages to source/).
+install-humanoidnav-tasks = "pip install --no-build-isolation --no-deps -e source/humanoidnav_tasks"
