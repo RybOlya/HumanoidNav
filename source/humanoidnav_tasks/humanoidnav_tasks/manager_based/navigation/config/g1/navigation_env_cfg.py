@@ -29,10 +29,12 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sensors.ray_caster import MultiMeshRayCasterCfg, patterns
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils.configclass import configclass
 
 import isaaclab_tasks.manager_based.navigation.mdp as mdp
+from humanoidnav_tasks.manager_based.navigation.mdp import raycast as ray_mdp
 from isaaclab_tasks.manager_based.locomotion.velocity.config.g1.flat_env_cfg import G1FlatEnvCfg
 
 # ---------------------------------------------------------------------------
@@ -187,6 +189,44 @@ class RoomSceneCfg(InteractiveSceneCfg):
         ),
     )
 
+    # Horizontal fan at about hip height. Hits the table and walls, stays
+    # above the floor, and rotates with the torso so the scan is body-frame.
+    range_scanner: MultiMeshRayCasterCfg = MultiMeshRayCasterCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/torso_link",
+        offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(0.12, 0.0, -0.35)),
+        ray_alignment="base",
+        pattern_cfg=patterns.LidarPatternCfg(
+            channels=1,
+            vertical_fov_range=(0.0, 0.0),
+            horizontal_fov_range=(-90.0, 90.0),
+            horizontal_res=15.0,
+        ),
+        max_distance=_K.RANGE_MAX_DIST,
+        mesh_prim_paths=[
+            MultiMeshRayCasterCfg.RaycastTargetCfg(
+                prim_expr="{ENV_REGEX_NS}/Table",
+                track_mesh_transforms=True,
+            ),
+            MultiMeshRayCasterCfg.RaycastTargetCfg(
+                prim_expr="{ENV_REGEX_NS}/WallNorth",
+                track_mesh_transforms=True,
+            ),
+            MultiMeshRayCasterCfg.RaycastTargetCfg(
+                prim_expr="{ENV_REGEX_NS}/WallSouth",
+                track_mesh_transforms=True,
+            ),
+            MultiMeshRayCasterCfg.RaycastTargetCfg(
+                prim_expr="{ENV_REGEX_NS}/WallEast",
+                track_mesh_transforms=True,
+            ),
+            MultiMeshRayCasterCfg.RaycastTargetCfg(
+                prim_expr="{ENV_REGEX_NS}/WallWest",
+                track_mesh_transforms=True,
+            ),
+        ],
+        debug_vis=False,
+    )
+
     # NOTE: Gaussian splat / NuRec prim goes here with collision disabled.
     # Add as a UsdFileCfg referencing the .usda exported from NuRec,
     # with rigid_props=None (no physics) and visual_material only.
@@ -251,14 +291,13 @@ class ActionsCfg:
 
 @configclass
 class ObservationsCfg:
-    """High-level observations: 10-D (matches Anymal nav obs dim).
+    """High-level observations.
 
     The nav policy sees:
       - base_lin_vel         (3)
       - projected_gravity    (3)
-      - pose_command (dx, dy, dheading, "reached")  (4 from generated_commands)
-
-    Total: 10.
+      - pose_command         (4: body-frame dx, dy, dz, heading)
+      - forward_range        (13: 180 deg fan, 1 = clear, 0 = contact)
     """
 
     @configclass
@@ -266,6 +305,13 @@ class ObservationsCfg:
         base_lin_vel   = ObsTerm(func=mdp.base_lin_vel)
         projected_gravity = ObsTerm(func=mdp.projected_gravity)
         pose_command   = ObsTerm(func=mdp.generated_commands, params={"command_name": "pose_command"})
+        forward_range  = ObsTerm(
+            func=ray_mdp.forward_range,
+            params={
+                "sensor_cfg": SceneEntityCfg("range_scanner"),
+                "max_distance": _K.RANGE_MAX_DIST,
+            },
+        )
 
     policy: PolicyCfg = PolicyCfg()
 
@@ -303,6 +349,16 @@ class RewardsCfg:
         func=mdp.heading_command_error_abs,
         weight=_K.HEADING_WEIGHT,
         params={"command_name": "pose_command"},
+    )
+
+    obstacle_proximity = RewTerm(
+        func=ray_mdp.obstacle_proximity,
+        weight=_K.OBSTACLE_PROX_WEIGHT,
+        params={
+            "sensor_cfg": SceneEntityCfg("range_scanner"),
+            "margin": _K.OBSTACLE_MARGIN,
+            "max_distance": _K.RANGE_MAX_DIST,
+        },
     )
 
 
@@ -374,6 +430,7 @@ class G1RoomNavEnvCfg(ManagerBasedRLEnvCfg):
         # Keep contact sensor update rate aligned with physics.
         if self.scene.contact_forces is not None:
             self.scene.contact_forces.update_period = self.sim.dt
+        self.scene.range_scanner.update_period = self.sim.dt * self.decimation
 
         # Episode length = goal resampling interval.
         self.episode_length_s = self.commands.pose_command.resampling_time_range[1]
@@ -392,3 +449,5 @@ class G1RoomNavEnvCfg_PLAY(G1RoomNavEnvCfg):
         self.scene.env_spacing = 10.0
         # Disable observation noise for clean evaluation.
         self.observations.policy.enable_corruption = False
+        # Draw the range returns so obstacle hits are visible in the viewer.
+        self.scene.range_scanner.debug_vis = True

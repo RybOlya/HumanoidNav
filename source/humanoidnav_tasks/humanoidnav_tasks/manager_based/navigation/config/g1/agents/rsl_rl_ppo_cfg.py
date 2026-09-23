@@ -1,7 +1,7 @@
 """PPO runner config for the G1 room-navigation task.
 
 Network: small MLP matching the ANYmal nav baseline.
-Obs dim: 10 (base_lin_vel 3, projected_gravity 3, pose_command 4).
+Obs: base_lin_vel 3, projected_gravity 3, pose_command 4, forward_range 13.
 
 All tunable parameters are imported from research/nav_knobs.py so the
 autoresearch loop only needs to edit that one file.

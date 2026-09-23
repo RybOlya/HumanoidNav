@@ -36,6 +36,12 @@ FORWARD_VEL_WEIGHT: float | None = 0.05
 # ANYmal nav uses -0.2.  Previous G1 run used -0.05.
 HEADING_WEIGHT: float = -0.2
 
+# Forward range scan (180 deg fan on the torso). Hits closer than the
+# margin pay OBSTACLE_PROX_WEIGHT * (margin - nearest_range).
+RANGE_MAX_DIST: float = 4.0
+OBSTACLE_MARGIN: float = 0.35
+OBSTACLE_PROX_WEIGHT: float = -2.0
+
 # ---------------------------------------------------------------------------
 # Low-level velocity clip
 # Published Isaac-Velocity-Flat-G1 training ranges:
