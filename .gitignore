@@ -6,3 +6,18 @@
 research/results.tsv
 research/run.log
 research/confirm.log
+
+__pycache__/
+*.pyc
+
+# training runs, evaluations, checkpoints
+logs/
+research/warehouse/
+research/*.log
+
+# large or local-only data: scanned scenes, experiments
+playground/
+assets/scenes/*
+!assets/scenes/linden_warehouse/
+assets/scenes/linden_warehouse/*
+!assets/scenes/linden_warehouse/alignment.json

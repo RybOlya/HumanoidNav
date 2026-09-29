@@ -7,40 +7,41 @@ The two existing configs import these knobs directly:
 
 The research loop must NOT touch anything else.
 
-Current values are the BASELINE (iteration 1 of autoresearch/sep23).
-Change this file, commit, run train-nav-search, score, decide keep/discard.
+Values below are the Isaac Lab hierarchical navigation task
+(Isaac-Navigation-Flat-Anymal-C-v0), copied from:
+  external/IsaacLab/.../navigation/config/anymal_c/navigation_env_cfg.py
+  external/IsaacLab/.../navigation/config/anymal_c/agents/rsl_rl_ppo_cfg.py
+That task is the published setup for a high-level pose policy over a
+frozen locomotion policy. Reward terms that are not in that file
+(forward-velocity bonus, obstacle proximity) are turned off.
 """
 
 # ---------------------------------------------------------------------------
-# Reward weights
+# Reward weights — Isaac-Navigation-Flat-Anymal-C-v0
 # ---------------------------------------------------------------------------
-# Termination: penalise falls.
-# ANYmal nav uses -400.  Previous G1 run used -50 (too weak to deter falling).
-TERM_PENALTY_WEIGHT: float = -50.0
+# termination_penalty = RewTerm(func=mdp.is_terminated, weight=-400.0)
+TERM_PENALTY_WEIGHT: float = -400.0
 
-# Position tracking – coarse kernel (std=2.0 covers up to ~4 m).
-# Main task signal.  Increase if position error stays flat.
-POS_TRACK_WEIGHT: float = 1.0
+# position_tracking: tanh kernel, weight 0.5, std 2.0
+POS_TRACK_WEIGHT: float = 0.5
 POS_TRACK_STD: float = 2.0
 
-# Position tracking – fine kernel (last ~1 m).
+# position_tracking_fine_grained: tanh kernel, weight 0.5, std 0.2
 POS_TRACK_FINE_WEIGHT: float = 0.5
 POS_TRACK_FINE_STD: float = 0.2
 
-# Forward-velocity bonus (raw x-speed).  Set to None to disable entirely.
-# robot_rl's walker tracks a commanded velocity; a raw-speed bonus fights the pose.
-# Previous run: weight=0.05, paid ~0.003/step.  Plan says delete this.
-FORWARD_VEL_WEIGHT: float | None = 0.05
+# Not in the reference task. None disables the term.
+FORWARD_VEL_WEIGHT: float | None = None
 
-# Heading alignment penalty.  Negative = penalise facing away from goal.
-# ANYmal nav uses -0.2.  Previous G1 run used -0.05.
+# orientation_tracking: absolute heading error, weight -0.2
 HEADING_WEIGHT: float = -0.2
 
-# Forward range scan (180 deg fan on the torso). Hits closer than the
-# margin pay OBSTACLE_PROX_WEIGHT * (margin - nearest_range).
+# The reference task is an empty plane and has no obstacle term.
+# The room still has a torso range scanner (see navigation_env_cfg);
+# this weight stays 0 so the reward matches the paper setup.
 RANGE_MAX_DIST: float = 4.0
 OBSTACLE_MARGIN: float = 0.35
-OBSTACLE_PROX_WEIGHT: float = -2.0
+OBSTACLE_PROX_WEIGHT: float = 0.0
 
 # ---------------------------------------------------------------------------
 # Low-level velocity clip
@@ -61,18 +62,17 @@ SAVE_INTERVAL: int = 50
 ACTOR_HIDDEN_DIMS: list[int] = [128, 128]
 CRITIC_HIDDEN_DIMS: list[int] = [128, 128]
 
-# Gaussian distribution initial std.
-# Previous run grew from 0.5 → 1.52 (noise replaced task signal).
+# Gaussian distribution initial std. Reference: init_noise_std=0.5
 INIT_STD: float = 0.5
 
-# PPO algorithm
-LEARNING_RATE: float = 3.0e-4
+# PPO algorithm — NavigationEnvPPORunnerCfg
+LEARNING_RATE: float = 1.0e-3
 CLIP_PARAM: float = 0.2
-ENTROPY_COEF: float = 0.005   # 0 = pure exploitation, prevents noise growth
-NUM_LEARNING_EPOCHS: int = 4
+ENTROPY_COEF: float = 0.005
+NUM_LEARNING_EPOCHS: int = 5
 NUM_MINI_BATCHES: int = 4
 GAMMA: float = 0.99
 LAM: float = 0.95
 DESIRED_KL: float = 0.01
-MAX_GRAD_NORM: float = 0.5
+MAX_GRAD_NORM: float = 1.0
 VALUE_LOSS_COEF: float = 1.0

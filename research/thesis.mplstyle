@@ -1,0 +1,52 @@
+# Thesis figure style: boxed axes, serif (Times-like) text and math, vector output.
+# Use via research/plotting.py: `from plotting import thesis_style, save_figure`.
+
+font.family:          serif
+font.serif:           TeX Gyre Termes, Times New Roman, Times, STIXGeneral, DejaVu Serif
+mathtext.fontset:     stix
+font.size:            9
+axes.titlesize:       9
+axes.labelsize:       9
+xtick.labelsize:      8
+ytick.labelsize:      8
+legend.fontsize:      8
+figure.titlesize:     10
+
+# boxed axes, inward ticks on all four sides
+axes.linewidth:       0.8
+axes.spines.top:      True
+axes.spines.right:    True
+axes.grid:            False
+xtick.direction:      in
+ytick.direction:      in
+xtick.top:            True
+ytick.right:          True
+xtick.major.size:     3.5
+ytick.major.size:     3.5
+xtick.minor.size:     2
+ytick.minor.size:     2
+xtick.minor.visible:  True
+ytick.minor.visible:  True
+xtick.major.width:    0.8
+ytick.major.width:    0.8
+
+lines.linewidth:      1.2
+lines.markersize:     4
+errorbar.capsize:     2
+
+# boxed legend without shadow or rounded corners
+legend.frameon:       True
+legend.fancybox:      False
+legend.edgecolor:     black
+legend.framealpha:    1.0
+legend.borderpad:     0.4
+
+# colour-blind safe cycle (Okabe-Ito)
+axes.prop_cycle:      cycler('color', ['0072B2', 'D55E00', '009E73', 'CC79A7', 'E69F00', '56B4E9', 'F0E442', '000000'])
+
+figure.dpi:           150
+savefig.dpi:          300
+savefig.bbox:         tight
+savefig.pad_inches:   0.02
+pdf.fonttype:         42
+ps.fonttype:          42

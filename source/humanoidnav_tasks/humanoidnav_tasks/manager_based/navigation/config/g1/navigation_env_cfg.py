@@ -248,15 +248,20 @@ class RoomSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class EventCfg:
-    """Reset robot to a random pose within the room (not inside the table)."""
+    """Reset matching Isaac Lab navigation: a 1 m square about the origin.
+
+    The reference task uses x, y in (-0.5, 0.5) and yaw in (-pi, pi).
+    The table occupies x in [0.4, 1.6] and y in [0.2, 0.8], so y is
+    capped at 0.15 m to keep the spawn off the tabletop.
+    """
 
     reset_base = EventTerm(
         func=mdp.reset_root_state_uniform,
         mode="reset",
         params={
             "pose_range": {
-                "x": (GOAL_X_RANGE[0], GOAL_X_RANGE[1]),
-                "y": (GOAL_Y_RANGE[0], GOAL_Y_RANGE[1]),
+                "x": (-0.5, 0.5),
+                "y": (-0.5, 0.15),
                 "yaw": (-math.pi, math.pi),
             },
             "velocity_range": {
