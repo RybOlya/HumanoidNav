@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Indoor Humanoid Navigation from One RGB Camera</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@4.3.1/dist/reveal.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@4.3.1/dist/theme/white.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/custom.css">
+</head>
+<body>
+  <div class="reveal">
+    <div class="slides">
+      <section id="title" class="cover"></section>
+      <section id="problem"></section>
+      <section id="questions"></section>
+      <section id="hierarchy"></section>
+      <section id="twin"></section>
+      <section id="training"></section>
+      <section id="arc"></section>
+      <section id="step1"></section>
+      <section id="step2"></section>
+      <section id="step3"></section>
+      <section id="step4"></section>
+      <section id="failures"></section>
+      <section id="agents"></section>
+      <section id="tuck"></section>
+      <section id="realistic"></section>
+      <section id="inspection"></section>
+      <section id="lidar"></section>
+      <section id="newscene"></section>
+      <section id="demo" class="dark"></section>
+      <section id="lessons"></section>
+      <section id="next"></section>
+      <section id="conclusions"></section>
+      <section id="thanks" class="cover"></section>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/reveal.js@4.3.1/dist/reveal.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/reveal.js@4.3.1/plugin/notes/notes.js"></script>
+  <script type="module">
+    import { renderSlide, initializeSlide, cleanupSlide, preloadAllSlides } from './js/slideModule.js';
+
+    const slideIds = ['title', 'problem', 'questions', 'hierarchy', 'twin', 'training', 'arc', 'step1',
+                      'step2', 'step3', 'step4', 'failures', 'agents', 'tuck', 'realistic', 'inspection', 'lidar', 'newscene', 'demo', 'lessons', 'next', 'conclusions', 'thanks'];
+    let current = null;
+
+    await preloadAllSlides(slideIds);
+    slideIds.forEach((id, i) => {
+      renderSlide(id, document.getElementById(id));
+      const footer = document.createElement('div');
+      footer.className = 'footer';
+      footer.innerHTML = i === 0 || i === slideIds.length - 1 ? '' :
+        `<span>O. Rybenchuk · Lviv Polytechnic · 2026</span><span>${i + 1} / ${slideIds.length}</span>`;
+      document.getElementById(id).appendChild(footer);
+    });
+
+    Reveal.initialize({
+      hash: true,
+      center: false,
+      width: 1280,
+      height: 720,
+      margin: 0,
+      transition: 'fade',
+      transitionSpeed: 'fast',
+      backgroundTransition: 'none',
+      controls: false,
+      progress: true,
+      plugins: [RevealNotes],
+    });
+
+    const sync = () => {
+      const id = slideIds[Reveal.getIndices().h];
+      if (current && current !== id) cleanupSlide(current);
+      current = id;
+      initializeSlide(id);
+    };
+    Reveal.on('ready', sync);
+    Reveal.on('slidechanged', sync);
+  </script>
+</body>
+</html>

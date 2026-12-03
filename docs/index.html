@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HumanoidNav: Indoor Humanoid Navigation from One RGB Camera</title>
+  <meta name="description" content="RGB-only navigation of the Unitree G1 humanoid, trained with RL in a Gaussian-splat digital twin of a real warehouse.">
+  <meta property="og:title" content="HumanoidNav: Indoor Humanoid Navigation from One RGB Camera">
+  <meta property="og:image" content="https://rybolya.github.io/HumanoidNav/assets/img/fair_chase_045s.jpg">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="venue">Master's thesis · Lviv Polytechnic National University · 2026</div>
+    <h1>A Model of Indoor Humanoid Robot Navigation<br>from One RGB Camera</h1>
+    <p class="subtitle">Reinforcement learning in a Gaussian-splat digital twin of a real warehouse,
+      transferred to the walker of the real Unitree G1</p>
+    <div class="authors"><b>Olha Rybenchuk</b><br>
+      <span>Supervisor: Prof. A. Y. Nakonechnyi · Department of Computerized Automation Systems</span></div>
+    <div class="links">
+      <a class="btn" href="https://github.com/RybOlya/HumanoidNav">Code</a>
+      <a class="btn" href="presentation/">Slides</a>
+      <a class="btn" href="#video">Videos</a>
+      <a class="btn" href="#bibtex">BibTeX</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <figure class="teaser">
+    <video src="assets/videos/sonic_chase.mp4" poster="assets/img/fair_chase_045s.jpg" autoplay muted loop playsinline></video>
+    <figcaption>The navigator steering the SONIC walker (the controller of the real G1) through chained goals,
+      using only the head camera. The orange route is drawn for the viewer; the policy never sees it.</figcaption>
+  </figure>
+
+  <section class="highlights">
+    <div class="hl"><div class="num">92.5 %</div><div>success on a realistic warehouse layout, Isaac Lab walker</div></div>
+    <div class="hl"><div class="num">90.0 %</div><div>same with SONIC, the real G1's walker, no falls</div></div>
+    <div class="hl"><div class="num">+37 pts</div><div>over a shortest-path controller that cannot see people (71.7 vs 34.2 %)</div></div>
+    <div class="hl"><div class="num">1</div><div>RGB camera; no map, no lidar at deployment</div></div>
+  </section>
+
+  <section>
+    <h2>Abstract</h2>
+    <p>We teach a Unitree G1 humanoid to walk to goals 2–16 m away in a busy warehouse using only its forward RGB
+      head camera. A navigation policy is trained with reinforcement learning in Isaac Lab inside a photorealistic
+      Gaussian-splat digital twin of a real warehouse, whose mesh from the same scan provides physics. Boxes,
+      pallets, walking people and a warehouse robot that were never scanned are inserted both into physics and
+      into the rendered image, so they can only be known from the camera. The navigator uses frozen DINOv3
+      features and an explicit bird's-eye-view memory with an occupancy (hazard) head that covers the blind zone
+      at the feet, and outputs a velocity command at 5 Hz to a frozen, swappable walker. The reward pays progress
+      along the walkable route around each episode's obstacles. On 360 fixed routes the full model reaches
+      85.0 % with the Isaac Lab walker, transfers to NVIDIA SONIC by fine-tuning (71.7 %, zero falls), and reaches
+      92.5 % / 90.0 % on a realistic warehouse layout without retraining. It also adapts to an unseen scene
+      (a graffiti tunnel) in 2–3 hours of fine-tuning on one laptop GPU.</p>
+  </section>
+
+  <section>
+    <h2>Method</h2>
+    <figure>
+      <img src="assets/img/arch_en.png" alt="Architecture">
+      <figcaption>The navigator chooses a velocity (v<sub>x</sub>, v<sub>y</sub>, ω<sub>z</sub>); a pretrained,
+        frozen walker moves the legs. The actor only gets robot-side inputs; the critic additionally gets the true
+        walking distance and a 108-ray scan (asymmetric actor-critic).</figcaption>
+    </figure>
+    <div class="cards">
+      <div class="card"><h3>Digital twin from one scan</h3>
+        <p>A Gaussian splat renders the camera image (batched with gsplat); a mesh of the same scan gives
+          collisions, the walkable map and walking distances.</p></div>
+      <div class="card"><h3>Inserted obstacles</h3>
+        <p>Boxes, pallets, two people and an AMR exist in physics <i>and</i> are composited into the image, so the
+          policy cannot memorise the empty warehouse.</p></div>
+      <div class="card"><h3>Blind-zone BEV memory</h3>
+        <p>32 × 32 cells of 12.5 cm: shift by odometry, write visible floor, fade unseen cells. A hazard head
+          predicts occupancy; the map is inspectable and usable by a speed filter.</p></div>
+      <div class="card"><h3>Route-progress reward</h3>
+        <p>r = clip(d<sub>g</sub>(t−1) − d<sub>g</sub>(t), −1, 1) with d<sub>g</sub> the walking distance around
+          this episode's boxes; a command-rate limit removes falls caused by bang-bang commands.</p></div>
+    </div>
+    <div class="grid2">
+      <figure><img src="assets/img/live_camera.jpg" alt="Head camera">
+        <figcaption>What the policy sees: a 224 × 126 head camera rendered from the twin.</figcaption></figure>
+      <figure><img src="assets/img/memory_view.png" alt="BEV memory">
+        <figcaption>Camera and BEV memory; red = true boxes, yellow = cells visible now.</figcaption></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Results</h2>
+    <p>All policies are evaluated on the same 360 routes (3 seeds × 120, 60 s timeout), so comparisons are paired.</p>
+    <figure>
+      <img src="assets/img/progress_en.png" alt="Episode outcomes step by step">
+      <figcaption>How episodes end across the four steps of the thesis and on the realistic layout
+        (green success, red collision, dark fall, yellow timeout).</figcaption>
+    </figure>
+    <table class="results">
+      <thead><tr><th>Step</th><th>Test</th><th>Success</th><th>Takeaway</th></tr></thead>
+      <tbody>
+        <tr><td>1 · Vision</td><td>static scan, 1024 pairs</td><td>95.8 %</td><td>matches a route-aware controller with true pose (95.3 %)</td></tr>
+        <tr><td>2 · Memory</td><td>unseen boxes, 360 routes</td><td>90.3 %</td><td>box collisions 4.4 → 2.8 %</td></tr>
+        <tr><td>3 · People</td><td>boxes, people, AMR, docking 10 cm / 15°</td><td>85.0 %</td><td>perfect-perception teacher only +3.6 pts</td></tr>
+        <tr><td>4 · Real walker</td><td>SONIC, fine-tuned</td><td>71.7 %</td><td>11 % zero-shot; 0 falls; blind planner 34.2 %</td></tr>
+        <tr class="hl"><td>Realistic layout</td><td>Isaac Lab / SONIC, no retraining</td><td>92.5 / 90.0 %</td><td>with lidar safety layer: 93.6 / 92.2 %, collisions 0 / 4.4 %</td></tr>
+        <tr class="hl"><td>New scene</td><td>Leake Street tunnel, Isaac Lab / SONIC</td><td>94.7 / 86.9 %</td><td>69 / 68 % zero-shot; 1.7–2.7 h fine-tune</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Realistic warehouse vs. stress test</h3>
+    <div class="grid2">
+      <figure><img src="assets/img/paths_realistic.png" alt="Realistic layout routes">
+        <figcaption>Realistic: 2–4 boxes by the racks, social-force people that yield.
+          Stress: 8 boxes in the aisle, people heading at the robot.</figcaption></figure>
+      <table class="results small">
+        <thead><tr><th>360 routes</th><th>Success</th><th>Collision</th><th>Fall</th></tr></thead>
+        <tbody>
+          <tr><td>Isaac Lab, stress</td><td>84.4 %</td><td>9.2 %</td><td>3.3 %</td></tr>
+          <tr class="hl"><td>Isaac Lab, realistic</td><td>92.5 %</td><td>1.7 %</td><td>1.9 %</td></tr>
+          <tr><td>SONIC, stress</td><td>76.9 %</td><td>20.8 %</td><td>0</td></tr>
+          <tr class="hl"><td>SONIC, realistic</td><td>90.0 %</td><td>9.4 %</td><td>0</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Transfer to the real robot's walker and failure analysis</h3>
+    <div class="grid2">
+      <figure><img src="assets/img/sonic_runs_en.png" alt="SONIC runs">
+        <figcaption>Fine-tuning runs on SONIC, 360 identical routes per bar.</figcaption></figure>
+      <figure><img src="assets/img/bodies_fault_en.png" alt="Collision bodies">
+        <figcaption>Over 80 % of first contacts are knees and wrists, outside the 0.4 m planning disc;
+          41 of 51 agent collisions happen while the robot stands or backs away.</figcaption></figure>
+    </div>
+
+    <h3>Unseen scene and inspection use</h3>
+    <div class="grid2">
+      <figure><img src="assets/img/leake_transfer_en.png" alt="Leake transfer">
+        <figcaption>Leake Street tunnel: 69 → 95 % (Isaac Lab) and 68 → 87 % (SONIC) after 300 fine-tuning iterations.</figcaption></figure>
+      <figure><img src="assets/img/lowlight_cams.jpg" alt="Low light">
+        <figcaption>Low light (5–40 % of daylight, robot lamp): 90.8 % for Isaac Lab and 93.9 % for SONIC trained
+          with dark episodes on the realistic layout. Capping speed at 0.6 m/s: 92.8 %.</figcaption></figure>
+    </div>
+  </section>
+
+  <section id="video">
+    <h2>Videos</h2>
+    <div class="grid2">
+      <figure><video src="assets/videos/eval_realistic.mp4" controls muted loop playsinline preload="metadata"></video>
+        <figcaption>Evaluation view on the realistic layout (Isaac Lab walker): camera, BEV memory and hazard
+          prediction per robot; warehouse map with paths, boxes and goals.</figcaption></figure>
+      <figure><video src="assets/videos/isaac_chase_dark.mp4" controls muted loop playsinline preload="metadata"></video>
+        <figcaption>Chained goals in low light, Isaac Lab walker, camera only.</figcaption></figure>
+      <figure><video src="assets/videos/sonic_chase.mp4" controls muted loop playsinline preload="metadata"></video>
+        <figcaption>Chained goals with new boxes on the way, SONIC walker.</figcaption></figure>
+      <figure><video src="assets/videos/nav2_vs_rgb_prelim.mp4" controls muted loop playsinline preload="metadata"></video>
+        <figcaption><b>Preliminary:</b> classical Nav2 (slam_toolbox map + AMCL, lidar) vs. the RGB policy on the
+          same routes. This Nav2 baseline is not yet tuned; a ground-truth-pose Nav2 evaluation is in progress, so
+          do not read this clip as a final comparison.</figcaption></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Limitations</h2>
+    <ul>
+      <li>Simulation only; not yet deployed on the physical G1.</li>
+      <li>Trained in one warehouse; transfer shown on one simpler scene, with fine-tuning.</li>
+      <li>Social-force pedestrians rather than recorded trajectories; low light and lidar are simulated.</li>
+      <li>Flat-floor memory with 4 m range; SONIC cannot step back or walk slower than 0.2 m/s.</li>
+    </ul>
+  </section>
+
+  <section id="bibtex">
+    <h2>BibTeX</h2>
+<pre><code>@mastersthesis{rybenchuk2026humanoidnav,
+  author = {Olha Rybenchuk},
+  title  = {RGB Navigation of a Humanoid Robot in a Gaussian-Splat Digital Twin of a Warehouse},
+  school = {Lviv Polytechnic National University},
+  year   = {2026}
+}</code></pre>
+  </section>
+</main>
+
+<footer class="wrap">Olha Rybenchuk · Lviv Polytechnic National University · 2026 ·
+  <a href="https://github.com/RybOlya/HumanoidNav">github.com/RybOlya/HumanoidNav</a></footer>
+</body>
+</html>

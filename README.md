@@ -1,5 +1,12 @@
 # HumanoidNav
 
+**[Project page](https://rybolya.github.io/HumanoidNav/) · [Slides](https://rybolya.github.io/HumanoidNav/presentation/) · [Videos](https://rybolya.github.io/HumanoidNav/#video)**
+
+[![Project page](https://img.shields.io/badge/project-page-2a6f97)](https://rybolya.github.io/HumanoidNav/)
+[![Slides](https://img.shields.io/badge/slides-reveal.js-1d2433)](https://rybolya.github.io/HumanoidNav/presentation/)
+
+[![Teaser](docs/assets/img/fair_chase_045s.jpg)](https://rybolya.github.io/HumanoidNav/#video)
+
 RGB-only navigation for the Unitree G1 humanoid in a photorealistic Gaussian-splat digital twin of a warehouse. A navigation policy is trained with RL in Isaac Lab on top of a frozen walking controller (the Isaac Lab G1 velocity policy or NVIDIA SONIC, the controller of the real G1), using a frozen DINOv3 image encoder and a bird's-eye-view (BEV) memory. The policy is evaluated on fixed route sets with boxes, walking people and a mobile robot, and compared with a classical Nav2 baseline. Master's thesis project, Lviv Polytechnic National University, 2026.
 
 ![Final evaluation scenarios](research/zapyska/figures/final_scenarios_en.png)
@@ -16,6 +23,10 @@ Success rate over 360 identical routes (3 seeds × 120 episodes, 60 s timeout).
 
 Per-run summaries are in `final_eval/**/*_eval.json` (episode-level data in `*_episodes.csv`).
 
+## Project page
+
+The static site lives in `docs/` (project page in `docs/index.html`, slides in `docs/presentation/`, compressed figures and clips in `docs/assets/`); no build step. To publish it: GitHub repository Settings → Pages → Source: *Deploy from a branch*, branch `main`, folder `/docs`. Preview locally with `python3 -m http.server -d docs 8000`.
+
 ## Repository layout
 
 | Path | Contents |
@@ -25,6 +36,7 @@ Per-run summaries are in `final_eval/**/*_eval.json` (episode-level data in `*_e
 | `scripts/sonic/` | SONIC walker setup and model conversion |
 | `scripts/nav2/` | Nav2 / slam_toolbox baseline (separate pixi env) |
 | `research/` | Experiment knobs (`warehouse_knobs.py`), method notes, thesis and article build scripts |
+| `docs/` | Project page and slides (GitHub Pages) |
 | `final_eval/` | Final evaluation summaries (JSON/CSV) |
 | `assets/` | Scene alignment and walker policies |
 | `patches/` | Local changes to Isaac Lab |
