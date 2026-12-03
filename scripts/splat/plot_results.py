@@ -73,7 +73,8 @@ def cmd_eval(args) -> None:
     save_figure(fig, args.out)
 
     # outcome shares per start distance, one stacked bar group per policy
-    edges = np.array([1.5, 3.0, 4.5, 6.0, 8.01])
+    edges = np.array(args.edges, dtype=float)
+    edges[-1] += 0.01
     fig, ax = plt.subplots(figsize=figsize("thesis", 0.4))
     n_bins, width = len(edges) - 1, 0.8 / len(runs)
     for j, r in enumerate(runs):
@@ -131,6 +132,8 @@ def main() -> None:
     e = sub.add_parser("eval")
     e.add_argument("--runs", nargs="+", required=True, help='"label=path/to/*_episodes.csv"')
     e.add_argument("--out", required=True, help="output path without extension")
+    e.add_argument("--edges", nargs="+", type=float, default=[1.5, 3.0, 4.5, 6.0, 8.0],
+                   help="start-route bins [m] for the outcome plot")
     t = sub.add_parser("training")
     t.add_argument("--logs", nargs="+", required=True)
     t.add_argument("--key", default="Episode_Termination/goal_reached")

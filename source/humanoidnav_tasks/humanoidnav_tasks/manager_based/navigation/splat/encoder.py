@@ -118,6 +118,19 @@ class FrozenDinoEncoder:
         c = (cls - self.pca["cls_mean"]) @ self.pca["cls_basis"] / self.pca["cls_scale"]
         return torch.cat([p.flatten(1), c], dim=1)
 
+    def project_patches(self, patches: torch.Tensor, k: int) -> torch.Tensor:
+        """Full-resolution patch map (B, D, h, w) -> the first ``k`` patch PCA components (B, k, h, w)."""
+        x = patches.permute(0, 2, 3, 1)
+        p = (x - self.pca["patch_mean"]) @ self.pca["patch_basis"][:, :k] / self.pca["patch_scale"][:k]
+        return p.clamp(-5.0, 5.0).permute(0, 3, 1, 2)
+
+    @torch.no_grad()
+    def features_and_patches(self, rgb: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """The policy vector and the (B, k, h, w) patch map from one backbone pass."""
+        patches, cls = self.patch_map(rgb)
+        pooled = F.adaptive_avg_pool2d(patches, self.grid).flatten(2).transpose(1, 2)
+        return self.project(pooled, cls), self.project_patches(patches, k)
+
     @torch.no_grad()
     def __call__(self, rgb: torch.Tensor) -> torch.Tensor:
         return self.project(*self.tokens(rgb))

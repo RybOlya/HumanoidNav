@@ -1,0 +1,135 @@
+{
+  "waypoints": 8,
+  "reached": 8,
+  "resets": 5,
+  "steps": 1219,
+  "log": [
+    {
+      "step": 119,
+      "waypoint": 1,
+      "outcome": "reached",
+      "time_s": 23.8,
+      "route_m": 5.01,
+      "pos_err_m": 0.0143,
+      "yaw_err_deg": 1.96,
+      "chained": false
+    },
+    {
+      "step": 192,
+      "waypoint": 2,
+      "outcome": "reached",
+      "time_s": 14.6,
+      "route_m": 6.4,
+      "pos_err_m": 0.0454,
+      "yaw_err_deg": 1.67,
+      "chained": true
+    },
+    {
+      "step": 262,
+      "waypoint": 3,
+      "outcome": "collision",
+      "time_s": 14.0,
+      "chained": true,
+      "rack_m": 1.65,
+      "box_m": 0.94,
+      "agent_m": 0.14
+    },
+    {
+      "step": 306,
+      "waypoint": 3,
+      "outcome": "collision",
+      "time_s": 8.8,
+      "chained": false,
+      "rack_m": 0.21,
+      "box_m": 0.76,
+      "agent_m": 3.49
+    },
+    {
+      "step": 369,
+      "waypoint": 3,
+      "outcome": "reached",
+      "time_s": 12.6,
+      "route_m": 6.97,
+      "pos_err_m": 0.037,
+      "yaw_err_deg": 14.69,
+      "chained": false
+    },
+    {
+      "step": 670,
+      "waypoint": 4,
+      "outcome": "timeout",
+      "time_s": 60.0,
+      "chained": true
+    },
+    {
+      "step": 689,
+      "waypoint": 4,
+      "outcome": "collision",
+      "time_s": 3.8,
+      "chained": true,
+      "rack_m": 0.85,
+      "box_m": 0.0,
+      "agent_m": 99.0
+    },
+    {
+      "step": 766,
+      "waypoint": 4,
+      "outcome": "reached",
+      "time_s": 15.4,
+      "route_m": 9.32,
+      "pos_err_m": 0.0707,
+      "yaw_err_deg": 1.45,
+      "chained": false
+    },
+    {
+      "step": 884,
+      "waypoint": 5,
+      "outcome": "reached",
+      "time_s": 23.6,
+      "route_m": 12.85,
+      "pos_err_m": 0.0075,
+      "yaw_err_deg": 2.5,
+      "chained": true
+    },
+    {
+      "step": 994,
+      "waypoint": 6,
+      "outcome": "reached",
+      "time_s": 22.0,
+      "route_m": 15.37,
+      "pos_err_m": 0.054,
+      "yaw_err_deg": 3.55,
+      "chained": true
+    },
+    {
+      "step": 1061,
+      "waypoint": 7,
+      "outcome": "reached",
+      "time_s": 13.4,
+      "route_m": 3.86,
+      "pos_err_m": 0.0049,
+      "yaw_err_deg": 0.14,
+      "chained": true
+    },
+    {
+      "step": 1138,
+      "waypoint": 8,
+      "outcome": "collision",
+      "time_s": 15.4,
+      "chained": true,
+      "rack_m": 2.05,
+      "box_m": 0.95,
+      "agent_m": 0.0
+    },
+    {
+      "step": 1219,
+      "waypoint": 8,
+      "outcome": "reached",
+      "time_s": 16.2,
+      "route_m": 5.6,
+      "pos_err_m": 0.01,
+      "yaw_err_deg": 7.2,
+      "chained": false
+    }
+  ]
+}

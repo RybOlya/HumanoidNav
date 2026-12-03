@@ -28,6 +28,7 @@ import numpy as np
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -83,7 +84,15 @@ def _splat_pose() -> tuple[tuple[float, float, float], tuple[float, float, float
 # Scene
 # ---------------------------------------------------------------------------
 
-_ROBOT = LOW_LEVEL_ENV_CFG.scene.robot.copy()
+if K.WALKER == "sonic":
+    from humanoidnav_tasks.sonic.action import SonicVelocityActionCfg
+    from humanoidnav_tasks.sonic.robot import G1_SONIC_CFG
+
+    _ROBOT = G1_SONIC_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+    # self-contacts (hand on thigh) would read as collisions in the contact termination
+    _ROBOT.spawn.articulation_props.enabled_self_collisions = False
+else:
+    _ROBOT = LOW_LEVEL_ENV_CFG.scene.robot.copy()
 _ROBOT.init_state.pos = (*_free_point(), _ROBOT.init_state.pos[2])
 
 
@@ -133,6 +142,21 @@ class WarehouseSceneCfg(InteractiveSceneCfg):
     box_1 = _box_cfg(1)
     box_2 = _box_cfg(2)
     box_3 = _box_cfg(3)
+    if K.SMALL_BOXES > 0:
+        box_4 = _box_cfg(4)
+    if K.SMALL_BOXES > 1:
+        box_5 = _box_cfg(5)
+    if K.SMALL_BOXES > 2:
+        box_6 = _box_cfg(6)
+    if K.SMALL_BOXES > 3:
+        box_7 = _box_cfg(7)
+    # moving obstacles: two people and an AMR (walked by the goal command every step)
+    if K.DYNAMIC > 0:
+        box_8 = _box_cfg(8)
+    if K.DYNAMIC > 1:
+        box_9 = _box_cfg(9)
+    if K.DYNAMIC > 2:
+        box_10 = _box_cfg(10)
 
     light = AssetBaseCfg(
         prim_path="/World/light",
@@ -144,6 +168,26 @@ class WarehouseSceneCfg(InteractiveSceneCfg):
 # MDP
 # ---------------------------------------------------------------------------
 
+NON_FOOT = "^(?!.*ankle).*$"
+LIMB_BODIES = ".*_(knee|wrist_yaw)_link"
+
+
+@configclass
+class SonicActionsCfg:
+    pre_trained_policy_action = SonicVelocityActionCfg(
+        asset_name="robot",
+        cmd_min=tuple(K.CMD_CLIP_MIN),
+        cmd_max=tuple(K.CMD_CLIP_MAX),
+        cmd_max_step=tuple(K.CMD_MAX_STEP) if K.CMD_MAX_STEP is not None else None,
+        dock_handover=K.SONIC_DOCK,
+        dock_enter_m=K.SONIC_DOCK_ENTER,
+        dock_exit_m=K.SONIC_DOCK_ENTER + 0.3,
+        arm_tuck=K.SONIC_ARM_TUCK,
+        vel_kp=K.SONIC_VEL_KP,
+        vel_ki=K.SONIC_VEL_KI,
+    ) if K.WALKER == "sonic" else None
+
+
 @configclass
 class ActionsCfg:
     pre_trained_policy_action: mdp.PreTrainedPolicyActionCfg = mdp.PreTrainedPolicyActionCfg(
@@ -154,6 +198,7 @@ class ActionsCfg:
         low_level_observations=LOW_LEVEL_ENV_CFG.observations.policy,
         low_level_cmd_clip=K.CMD_CLIP_MAX,
         low_level_cmd_min=K.CMD_CLIP_MIN,
+        low_level_cmd_max_step=K.CMD_MAX_STEP,
     )
 
 
@@ -164,7 +209,43 @@ class CommandsCfg:
         scene_dir=SCENE_DIR,
         goal_dist_range=tuple(K.GOAL_DIST_RANGE),
         obstacle_prob=K.OBSTACLE_PROB,
+        dynamic_prob=K.DYNAMIC_PROB,
+        dynamic_attentive=K.DYNAMIC_ATTENTIVE,
+        dynamic_react=K.DYNAMIC_REACT,
+        dynamic_model=K.DYNAMIC_MODEL, scene_layout=K.SCENE_LAYOUT,
+        dynamic_head_on=K.DYNAMIC_HEAD_ON,
+        person_speed=tuple(K.PERSON_SPEED),
+        amr_speed=tuple(K.AMR_SPEED),
+        dynamic_min_ahead=K.DYNAMIC_MIN_AHEAD,
+        box_min_ahead=K.BOX_MIN_AHEAD,
+        route_box_blocked=K.ROUTE_BOX_BLOCKED,
+        route_box_soft=K.ROUTE_BOX_SOFT,
+        route_rack_soft=K.ROUTE_RACK_SOFT,
+        route_rack_soft_cost=K.ROUTE_RACK_SOFT_COST,
+        box_pass_radius=K.BOX_PASS_RADIUS,
+        crowd_level_init=K.CROWD_LEVEL_INIT,
         route_around_boxes=K.ROUTE_AROUND_BOXES,
+        dock=K.DOCK,
+        dock_face_prob=K.DOCK_FACE_PROB,
+        dock_radius=(K.SUCCESS_RADIUS, K.DOCK_RADIUS),
+        dock_yaw_tol_deg=(K.DOCK_YAW_START_DEG, K.DOCK_YAW_DEG),
+        dock_yaw_weight=K.DOCK_YAW_WEIGHT,
+        dock_hold_s=K.DOCK_HOLD_S,
+        dock_level=K.DOCK_LEVEL,
+        obstacle_level_init=K.OBSTACLE_LEVEL_INIT,
+        chain_prob=K.CHAIN_PROB,
+        chain_max=K.CHAIN_MAX,
+        near_goal_prob=K.NEAR_GOAL_PROB,
+        near_goal_range=tuple(K.NEAR_GOAL_RANGE),
+        sgs=K.SGS,
+        sgs_rows=K.SGS_ROWS,
+        sgs_history=K.SGS_HISTORY,
+        sgs_target=K.SGS_TARGET,
+        sgs_kappa=K.SGS_KAPPA,
+        sgs_eps=K.SGS_EPS,
+        sgs_temperature=K.SGS_TEMPERATURE,
+        sgs_refresh_every=K.SGS_REFRESH_EVERY,
+        sgs_refresh_frac=K.SGS_REFRESH_FRAC,
         debug_vis=True,
     )
 
@@ -189,7 +270,33 @@ _CAMERA_PARAMS = {
         "noise_std": K.DR_NOISE_STD,
         "cam_pitch_deg": K.DR_CAM_PITCH_DEG,
         "cam_height": K.DR_CAM_HEIGHT,
+        "delay_prob": K.DR_CAM_DELAY_PROB,
+        "light_pools": K.DR_LIGHT_POOLS,
+        "exposure_ev": K.DR_EXPOSURE_EV,
+        "gamma": K.DR_GAMMA,
+        "white_balance": K.DR_WHITE_BALANCE,
+        "dark_prob": K.DR_DARK_PROB,
+        "lamp": float(K.DR_LAMP),
+        "lamp_fov_deg": K.DR_LAMP_FOV_DEG,
+        "lamp_range": K.DR_LAMP_RANGE,
+        "auto_exposure": K.DR_AUTO_EXPOSURE,
+        "lowlight_noise": K.DR_LOWLIGHT_NOISE,
+        "box_photo_prob": K.BOX_PHOTO_PROB,
+        "people_sprites": K.PEOPLE_SPRITES,
     },
+    "memory": {
+        "feat_dim": K.MEMORY_FEAT_DIM,
+        "size": K.MEMORY_SIZE,
+        "res": K.MEMORY_RES,
+        "back": K.MEMORY_BACK,
+        "decay": K.MEMORY_DECAY,
+        "odom_scale_std": K.ODOM_SCALE_STD,
+        "odom_yaw_std": K.ODOM_YAW_STD,
+        "odom_scale_bias": K.ODOM_SCALE_BIAS,
+        "odom_yaw_bias": K.ODOM_YAW_BIAS,
+        "debug_rgb": K.MEMORY_VIS,
+        "nominal_cam": K.MEMORY_NOMINAL_CAM,
+    } if K.MEMORY == "bev" or K.MEMORY_VIS else None,
 }
 
 
@@ -199,12 +306,17 @@ class ObservationsCfg:
     class PolicyCfg(ObsGroup):
         """What the deployed robot has: proprioception, goal in its frame, camera."""
 
-        base_lin_vel = ObsTerm(func=mdp.base_lin_vel)
+        base_lin_vel = ObsTerm(
+            func=wh.base_lin_vel_est, params={"std": K.LIN_VEL_STD, "bias_std": K.LIN_VEL_BIAS}
+        ) if K.LIN_VEL_EST else ObsTerm(func=mdp.base_lin_vel)
         base_ang_vel = ObsTerm(func=mdp.base_ang_vel)
         projected_gravity = ObsTerm(func=mdp.projected_gravity)
         goal = ObsTerm(func=wh.goal_in_body, params={"command_name": "goal"})
+        goal_pose = ObsTerm(func=wh.goal_pose_fine, params={"command_name": "goal"}) if K.DOCK else None
         last_action = ObsTerm(func=mdp.last_action)
-        camera = ObsTerm(func=wh.splat_camera, params=_CAMERA_PARAMS) if K.OBS_MODE != "blind" else None
+        camera = ObsTerm(
+            func=wh.splat_camera, params=_CAMERA_PARAMS, history_length=K.CAMERA_HISTORY
+        ) if K.OBS_MODE != "blind" else None
 
         def __post_init__(self):
             self.enable_corruption = False
@@ -219,6 +331,47 @@ class ObservationsCfg:
             func=wh.range_scan,
             params={"sensor_cfg": SceneEntityCfg("range_scanner"), "max_distance": RANGE_MAX},
         )
+        limb_gaps = ObsTerm(
+            func=wh.limb_gaps_obs, params={"asset_cfg": SceneEntityCfg("robot", body_names=LIMB_BODIES)}
+        ) if K.LIMB_CRITIC else None
+
+        def __post_init__(self):
+            self.enable_corruption = False
+            self.concatenate_terms = True
+
+    @configclass
+    class MemoryCfg(ObsGroup):
+        """Ego-centric BEV feature memory (actor, CNN encoder); written by the camera term."""
+
+        ego_map = ObsTerm(func=wh.ego_memory)
+
+        def __post_init__(self):
+            self.enable_corruption = False
+            self.concatenate_terms = True
+
+    @configclass
+    class TeacherCfg(ObsGroup):
+        """Privileged state of the teacher policy: route direction, true obstacles and moving agents."""
+
+        base_lin_vel = ObsTerm(func=mdp.base_lin_vel)
+        base_ang_vel = ObsTerm(func=mdp.base_ang_vel)
+        projected_gravity = ObsTerm(func=mdp.projected_gravity)
+        goal = ObsTerm(func=wh.goal_in_body, params={"command_name": "goal"})
+        goal_pose = ObsTerm(func=wh.goal_pose_fine, params={"command_name": "goal"}) if K.DOCK else None
+        last_action = ObsTerm(func=mdp.last_action)
+        geodesic = ObsTerm(func=wh.geodesic_hint, params={"command_name": "goal"})
+        occupancy = ObsTerm(func=wh.occupancy_grid, params={"command_name": "goal"})
+        agents = ObsTerm(func=wh.agents_in_body, params={"command_name": "goal"})
+
+        def __post_init__(self):
+            self.enable_corruption = False
+            self.concatenate_terms = True
+
+    @configclass
+    class HazardCfg(ObsGroup):
+        """True occupancy of the memory grid: label for the actor's hazard head, not an input."""
+
+        occupancy = ObsTerm(func=wh.hazard_target, params={"forecast_s": K.HAZARD_FORECAST_S})
 
         def __post_init__(self):
             self.enable_corruption = False
@@ -226,6 +379,9 @@ class ObservationsCfg:
 
     policy: PolicyCfg = PolicyCfg()
     critic: CriticCfg = CriticCfg()
+    memory: MemoryCfg | None = MemoryCfg() if K.MEMORY == "bev" and K.OBS_MODE == "rgb" else None
+    hazard: HazardCfg | None = HazardCfg() if K.MEMORY == "bev" and K.OBS_MODE == "rgb" and K.HAZARD_AUX else None
+    teacher: TeacherCfg | None = TeacherCfg() if K.ROLE in ("teacher", "student") else None
 
 
 @configclass
@@ -241,15 +397,62 @@ class EventCfg:
 @configclass
 class RewardsCfg:
     progress = RewTerm(func=wh.geodesic_progress, weight=K.PROGRESS_WEIGHT, params={"command_name": "goal"})
+    dock_progress = RewTerm(
+        func=wh.dock_progress, weight=K.DOCK_PROGRESS_WEIGHT, params={"command_name": "goal"}
+    ) if K.DOCK else None
     success = RewTerm(func=mdp.is_terminated_term, weight=K.SUCCESS_WEIGHT, params={"term_keys": "goal_reached"})
+    waypoint = RewTerm(
+        func=wh.waypoint_reached, weight=K.SUCCESS_WEIGHT, params={"command_name": "goal"}
+    ) if K.CHAIN_PROB > 0.0 else None
+    rack_clearance = RewTerm(
+        func=wh.rack_clearance, weight=K.RACK_CLEAR_WEIGHT, params={"command_name": "goal", "margin": K.RACK_CLEAR_MARGIN}
+    ) if K.RACK_CLEAR_WEIGHT != 0.0 else None
     collision = RewTerm(func=mdp.is_terminated_term, weight=K.COLLISION_WEIGHT, params={"term_keys": "collision"})
     fall = RewTerm(func=mdp.is_terminated_term, weight=K.FALL_WEIGHT, params={"term_keys": "fall_.*"})
     alive_cost = RewTerm(func=mdp.is_alive, weight=K.TIME_WEIGHT)
     action_rate = RewTerm(func=mdp.action_rate_l2, weight=K.ACTION_RATE_WEIGHT)
+    command_range = RewTerm(
+        func=wh.command_out_of_range, weight=K.CMD_OOB_WEIGHT, params={"low": K.CMD_CLIP_MIN, "high": K.CMD_CLIP_MAX}
+    ) if K.CMD_OOB_WEIGHT != 0.0 else None
     proximity = RewTerm(
         func=wh.obstacle_proximity,
         weight=K.PROXIMITY_WEIGHT,
         params={"sensor_cfg": SceneEntityCfg("range_scanner"), "margin": K.PROXIMITY_MARGIN, "max_distance": RANGE_MAX},
+    )
+    agent_proximity = RewTerm(
+        func=wh.agent_proximity,
+        weight=K.AGENT_PROXIMITY_WEIGHT,
+        params={"command_name": "goal", "margin": K.AGENT_PROXIMITY_MARGIN},
+    ) if K.AGENT_PROXIMITY_WEIGHT != 0.0 else None
+    agent_speed = RewTerm(
+        func=wh.agent_speed,
+        weight=K.AGENT_SPEED_WEIGHT,
+        params={"command_name": "goal", "margin": K.AGENT_SPEED_MARGIN},
+    ) if K.AGENT_SPEED_WEIGHT != 0.0 else None
+    social_proximity = RewTerm(
+        func=wh.social_proximity,
+        weight=K.SOCIAL_WEIGHT,
+        params={"command_name": "goal", "alpha": K.SOCIAL_ALPHA, "max_dist": K.SOCIAL_MAX_DIST,
+                "half_fov_deg": K.SOCIAL_HALF_FOV_DEG},
+    ) if K.SOCIAL_WEIGHT != 0.0 else None
+    limb_clearance = RewTerm(
+        func=wh.limb_clearance,
+        weight=K.LIMB_CLEAR_WEIGHT,
+        params={"asset_cfg": SceneEntityCfg("robot", body_names=LIMB_BODIES), "command_name": "goal",
+                "margin": K.LIMB_CLEAR_MARGIN},
+    ) if K.LIMB_CLEAR_WEIGHT != 0.0 else None
+    contact_steps = RewTerm(
+        func=wh.contact_steps, weight=K.CONTACT_STEP_WEIGHT,
+        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=NON_FOOT), "threshold": 1.0},
+    ) if K.CONTACT_STEP_WEIGHT != 0.0 else None
+    foot_proximity = RewTerm(
+        func=wh.foot_box_proximity,
+        weight=K.FOOT_PROXIMITY_WEIGHT,
+        params={
+            "asset_cfg": SceneEntityCfg("robot", body_names=".*_ankle_roll_link"),
+            "command_name": "goal",
+            "margin": K.FOOT_PROXIMITY_MARGIN,
+        },
     )
 
 
@@ -258,12 +461,29 @@ class TerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
     goal_reached = DoneTerm(func=wh.goal_reached, params={"command_name": "goal", "radius": K.SUCCESS_RADIUS})
     # Anything but the feet touching something: rack, pallet, or the floor.
+    # (with SOFT_CONTACT_STEPS > 0 only contacts held that many nav steps, or above 300 N)
     collision = DoneTerm(
-        func=mdp.illegal_contact,
-        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names="^(?!.*ankle).*$"), "threshold": 1.0},
+        func=wh.sustained_contact,
+        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=NON_FOOT), "threshold": 1.0,
+                "soft_steps": K.SOFT_CONTACT_STEPS},
     )
     fall_tilt = DoneTerm(func=mdp.bad_orientation, params={"limit_angle": 0.8})
     fall_height = DoneTerm(func=mdp.root_height_below_minimum, params={"minimum_height": 0.45})
+
+
+@configclass
+class CurriculumCfg:
+    dock = CurrTerm(func=wh.dock_curriculum, params={"command_name": "goal"}) if K.DOCK else None
+    obstacles = CurrTerm(func=wh.obstacle_curriculum, params={"command_name": "goal"}) \
+        if K.OBSTACLE_LEVEL_INIT < 1.0 else None
+    sgs = CurrTerm(func=wh.sgs_curriculum, params={"command_name": "goal"}) if K.SGS else None
+    crowd = CurrTerm(
+        func=wh.crowd_curriculum, params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=NON_FOOT)}
+    ) if K.CROWD_LEVEL_INIT < 1.0 else None
+    collisions = CurrTerm(
+        func=wh.collision_curriculum,
+        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names="^(?!.*ankle).*$")},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -274,12 +494,13 @@ class TerminationsCfg:
 class G1WarehouseNavEnvCfg(ManagerBasedRLEnvCfg):
     sim = LOW_LEVEL_ENV_CFG.sim
     scene: WarehouseSceneCfg = WarehouseSceneCfg(num_envs=K.NUM_ENVS, env_spacing=0.0, replicate_physics=True)
-    actions: ActionsCfg = ActionsCfg()
+    actions: ActionsCfg | SonicActionsCfg = SonicActionsCfg() if K.WALKER == "sonic" else ActionsCfg()
     observations: ObservationsCfg = ObservationsCfg()
     events: EventCfg = EventCfg()
     commands: CommandsCfg = CommandsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
+    curriculum: CurriculumCfg = CurriculumCfg()
 
     def __post_init__(self):
         self.sim.dt = LOW_LEVEL_ENV_CFG.sim.dt

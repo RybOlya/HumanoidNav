@@ -1,0 +1,107 @@
+% One update of the BEV memory (thesis fig. 3.4). Build: ./build_fig.sh fig_memory
+\documentclass[tikz,border=3pt]{standalone}
+\input{style.tex}
+
+\ifdefined\uk
+  \newcommand\Sa{(а) кадр камери $t$}
+  \newcommand\Sb{(б) ознаки DINOv3}
+  \newcommand\Sbs{$8\times14$ фрагментів, PCA до 16}
+  \newcommand\Sc{(в) зсув за одометрією}
+  \newcommand\Sd{(г) проєкція на підлогу}
+  \newcommand\Sds{центр клітинки $\rightarrow$ піксель}
+  \newcommand\Se{(д) карта $t$}
+  \newcommand\Ses{$32\times32\times18$}
+  \newcommand\Lold{карта $t{-}1$}
+  \newcommand\Lseen{видно зараз: запис, $c{=}1$}
+  \newcommand\Lunseen{не видно: $c \leftarrow 0{,}99\,c$}
+  \newcommand\Lblind{сліпа зона біля стоп}
+  \newcommand\Lstep{один крок навігатора, 0,2 с}
+\else
+  \newcommand\Sa{(a) camera frame $t$}
+  \newcommand\Sb{(b) DINOv3 features}
+  \newcommand\Sbs{$8\times14$ patches, PCA to 16}
+  \newcommand\Sc{(c) shift by odometry}
+  \newcommand\Sd{(d) project to floor}
+  \newcommand\Sds{cell centre $\rightarrow$ pixel}
+  \newcommand\Se{(e) map $t$}
+  \newcommand\Ses{$32\times32\times18$}
+  \newcommand\Lold{map $t{-}1$}
+  \newcommand\Lseen{visible now: write, $c{=}1$}
+  \newcommand\Lunseen{not visible: $c \leftarrow 0.99\,c$}
+  \newcommand\Lblind{blind zone at the feet}
+  \newcommand\Lstep{one navigator step, 0.2 s}
+\fi
+
+\begin{document}
+\begin{tikzpicture}[x=1mm, y=1mm]
+% (a) frame
+\node[anchor=south west, inner sep=0] (cam) at (0,0) {\includegraphics[width=36mm, height=20.25mm]{p_cam.png}};
+\draw[edge, line width=0.6pt] (0,0) rectangle (36,20.25);
+\node[font=\small\bfseries, anchor=north] at (18,-2) {\Sa};
+
+% (b) feature grid 8 x 14
+\pgfmathsetseed{7}
+\begin{scope}[shift={(46,0)}]
+  \foreach \i in {0,...,13} \foreach \j in {0,...,7} {
+    \pgfmathsetmacro\r{rnd*40+30}\pgfmathsetmacro\g{rnd*40+35}\pgfmathsetmacro\b{rnd*45+40}
+    \definecolor{c}{RGB}{\r,\g,\b}
+    \fill[c!60!white] (\i*2.57,\j*2.53) rectangle ++(2.57,2.53);}
+  \draw[edge, line width=0.6pt] (0,0) rectangle (36,20.25);
+  \foreach \i in {1,...,13} \draw[white, line width=0.25pt] (\i*2.57,0) -- ++(0,20.25);
+  \foreach \j in {1,...,7} \draw[white, line width=0.25pt] (0,\j*2.53) -- ++(36,0);
+  \node[font=\small\bfseries, anchor=north] at (18,-2) {\Sb};
+  \node[note, anchor=north] at (18,-6.5) {\Sbs};
+\end{scope}
+\draw[flow] (37,10) -- (45,10);
+
+% (c) shift: old map rotated under the new grid
+\begin{scope}[shift={(96,-6)}]
+  \def\S{32}
+  \begin{scope}[rotate around={-12:(16,16)}, shift={(2,1.5)}]
+    \fill[seen!25] (0,0) rectangle (\S,\S);
+    \draw[note, line width=0.6pt, dash pattern=on 2pt off 1.5pt] (0,0) rectangle (\S,\S);
+    \node[note, font=\scriptsize, rotate=-12] at (16,29) {\Lold};
+  \end{scope}
+  \draw[edge, line width=0.7pt] (0,0) rectangle (\S,\S);
+  \foreach \k in {4,8,...,28} {\draw[edge!25, line width=0.2pt] (\k,0) -- (\k,\S); \draw[edge!25, line width=0.2pt] (0,\k) -- (\S,\k);}
+  \filldraw[fill=geom, draw=edge, line width=0.6pt] (16,7) -- ++(-2,-2.6) -- ++(4,0) -- cycle;
+  \node[font=\footnotesize, fill=white, inner sep=1.5pt, rounded corners=1pt] at (16,16) {$p_{\mathrm{old}} = R(\Delta\psi)\,p + \Delta t$};
+  \node[font=\small\bfseries, anchor=north] at (16,-4) {\Sc};
+\end{scope}
+
+% (d) projection: camera footprint on the floor grid
+\begin{scope}[shift={(146,-6)}]
+  \def\S{32}
+  \fill[seen!25] (0,0) rectangle (\S,\S);
+  \fill[seen!85] (11.5,13) -- (20.5,13) -- (31,31) -- (1,31) -- cycle;
+  \fill[bad!12] (12,4) rectangle (20,13);
+  \node[note, font=\tiny, align=center] at (16,11) {\Lblind};
+  \draw[edge, line width=0.7pt] (0,0) rectangle (\S,\S);
+  \foreach \k in {4,8,...,28} {\draw[edge!25, line width=0.2pt] (\k,0) -- (\k,\S); \draw[edge!25, line width=0.2pt] (0,\k) -- (\S,\k);}
+  \filldraw[fill=geom, draw=edge, line width=0.6pt] (16,7) -- ++(-2,-2.6) -- ++(4,0) -- cycle;
+  \draw[edge, line width=0.5pt, dashed] (16,7) -- (1,31) (16,7) -- (31,31);
+  \node[font=\small\bfseries, anchor=north] at (16,-2) {\Sd};
+  \node[note, anchor=north] at (16,-6.5) {\Sds};
+\end{scope}
+\draw[flow, rounded corners=4pt] (64,21.5) -- (64,30) -- (162,30) -- (162,26.5);
+
+% (e) result
+\begin{scope}[shift={(196,-6)}]
+  \node[anchor=south west, inner sep=0] at (0,0) {\includegraphics[width=32mm, height=32mm]{p_mem.png}};
+  \draw[edge, line width=0.7pt] (0,0) rectangle (32,32);
+  \node[font=\small\bfseries, anchor=north] at (16,-2) {\Se};
+  \node[note, anchor=north] at (16,-6.5) {\Ses};
+\end{scope}
+\draw[flow] (129,10) -- (145,10);
+\draw[flow] (179,10) -- (195,10);
+\draw[flow, rounded corners=4pt] (212,-15.5) -- (212,-20) -- (112,-20) -- (112,-15.5);
+\node[note, fill=white, inner sep=2pt] at (162,-20) {$t \rightarrow t{+}1$};
+
+% legend
+\begin{scope}[shift={(0,-30)}]
+  \fill[seen!85] (0,0) rectangle (4,3); \node[anchor=west, font=\footnotesize] at (5,1.5) {\Lseen};
+  \fill[seen!25] (52,0) rectangle (56,3); \node[anchor=west, font=\footnotesize] at (57,1.5) {\Lunseen};
+  \node[note, anchor=east, font=\footnotesize\itshape] at (228,1.5) {\Lstep};
+\end{scope}
+\end{tikzpicture}
+\end{document}

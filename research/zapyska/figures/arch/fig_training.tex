@@ -1,0 +1,86 @@
+% Training and deployment overview (thesis fig. 3.2). Build: ./build_fig.sh fig_training
+\documentclass[tikz,border=3pt]{standalone}
+\input{style.tex}
+
+\ifdefined\uk
+  \newcommand\Ptrain{Навчання в симуляції}
+  \newcommand\Pdeploy{Розгортання}
+  \newcommand\Tbank{Банк маршрутів}
+  \newcommand\Tbanks{1024 маршрути, вибір за успіхом $\approx$ 50 \%}
+  \newcommand\Tcur{Навчальні програми}
+  \newcommand\Tcurs{щільність перешкод, допуск стикування}
+  \newcommand\Tenv{Двійник складу}
+  \newcommand\Tenvs{64–192 роботи; гауссова модель $\to$ кадр, сітка $\to$ фізика; ящики, люди, AMR}
+  \newcommand\Tact{Актор}
+  \newcommand\Tacts{кадри, пам’ять BEV, стан}
+  \newcommand\Tcrit{Критик}
+  \newcommand\Tcrits{+ шляхова відстань, сканування}
+  \newcommand\Thaz{Доп. передб. зайнятості}
+  \newcommand\Thazs{BCE з істинною картою}
+  \newcommand\Tppo{PPO}
+  \newcommand\Troll{траєкторії: $o_t, u_t, r_t$}
+  \newcommand\Tupd{оновлення ваг}
+  \newcommand\Twalk{Регулятор\\ \normalsize\bfseries ходьби}
+  \newcommand\Tstage{Етап 1: регулятор ходьби Isaac Lab (прогони 1–13)\quad$\to$\quad Етап 2: донавчання на SONIC (14–23)}
+  \newcommand\Tcam{RGB-камера}
+  \newcommand\Tonly{лише актор; критик і допоміжна гілка не потрібні}
+\else
+  \newcommand\Ptrain{Training in simulation}
+  \newcommand\Pdeploy{Deployment}
+  \newcommand\Tbank{Route bank}
+  \newcommand\Tbanks{1024 routes, sampled near 50 \% success}
+  \newcommand\Tcur{Curricula}
+  \newcommand\Tcurs{obstacle density, docking tolerance}
+  \newcommand\Tenv{Warehouse twin}
+  \newcommand\Tenvs{64–192 robots; splat $\to$ image, mesh $\to$ physics; boxes, people, AMR}
+  \newcommand\Tact{Actor}
+  \newcommand\Tacts{frames, BEV memory, state}
+  \newcommand\Tcrit{Critic}
+  \newcommand\Tcrits{+ route distance, range scan}
+  \newcommand\Thaz{Hazard head}
+  \newcommand\Thazs{BCE vs.\ true map}
+  \newcommand\Tppo{PPO}
+  \newcommand\Troll{rollouts: $o_t, u_t, r_t$}
+  \newcommand\Tupd{weight update}
+  \newcommand\Twalk{Walker}
+  \newcommand\Tstage{Stage 1: Isaac Lab walker (runs 1–13)\quad$\to$\quad Stage 2: fine-tune on SONIC (14–23)}
+  \newcommand\Tcam{RGB camera}
+  \newcommand\Tonly{actor only; critic and head not needed}
+\fi
+
+\begin{document}
+\begin{tikzpicture}[x=1mm, y=1mm, every node/.style={font=\scriptsize}]
+\newcommand\bx[2]{{\normalsize\bfseries #1}\\[-1pt]\color{note}#2}
+\fill[pnl] (-6,-48) rectangle (160,36);
+\node[title, anchor=west, font=\bfseries] at (-3,32) {\Ptrain};
+\fill[pnl] (168,-48) rectangle (226,36);
+\node[title, anchor=west, font=\bfseries] at (171,32) {\Pdeploy};
+
+\node[box, fill=white, text width=44mm] (bank) at (17,18) {\bx{\Tbank}{\Tbanks}};
+\node[box, fill=white, text width=44mm] (cur) at (78,18) {\bx{\Tcur}{\Tcurs}};
+\node[box, fill=geom, text width=44mm, minimum height=18mm] (env) at (17,-6) {\bx{\Tenv}{\Tenvs}};
+\node[box, fill=frozen, minimum width=20mm, minimum height=10mm] (walk) at (56,-6) {\begin{tabular}{@{}c@{}}\normalsize\bfseries\Twalk\end{tabular}};
+\node[box, fill=trained, text width=34mm] (act) at (100,-6) {\bx{\Tact}{\Tacts}};
+\node[box, fill=trained, text width=34mm] (crit) at (100,-24) {\bx{\Tcrit}{\Tcrits}};
+\node[box, fill=trained, text width=28mm] (haz) at (140,-6) {\bx{\Thaz}{\Thazs}};
+\node[box, fill=white, minimum width=24mm, minimum height=9mm] (ppo) at (140,-24) {{\normalsize\bfseries\Tppo}};
+
+\draw[flow] (bank) -- (bank |- env.north);
+\draw[flow, rounded corners=4pt] (cur.south) -- ++(0,-6) -| ([xshift=10mm]env.north);
+\draw[flow] (act.west) -- node[above] {$v_x, v_y, \omega_z$} (walk.east);
+\draw[flow] (walk) -- (env);
+\draw[flow, rounded corners=4pt] (env.south) -- ++(0,-22) -| node[pos=0.25, below] {\Troll} (ppo.south);
+\draw[flow] (act) -- (haz);
+\draw[flow] (haz) -- (ppo);
+\draw[flow] (crit) -- (ppo);
+\node[note, font=\scriptsize] at (77,-45) {\Tstage};
+
+\node[box, fill=white] (cam) at (197,22) {{\normalsize\bfseries\Tcam}};
+\node[box, fill=trained, minimum width=30mm] (act2) at (197,2) {{\normalsize\bfseries\Tact}};
+\node[box, fill=frozen, minimum width=30mm] (son) at (197,-18) {{\normalsize\bfseries SONIC}};
+\draw[flow] (cam) -- (act2);
+\draw[flow] (act2) -- node[right] {$v_x, v_y, \omega_z$} (son);
+\node[note, align=center, text width=50mm] at (197,-34) {\Tonly};
+\draw[priv, rounded corners=4pt] (act.north) -- ++(0,6) -- ++(52,0) |- (act2.west);
+\end{tikzpicture}
+\end{document}

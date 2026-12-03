@@ -1,0 +1,811 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=1pt,topsep=3pt,leftmargin=1.4em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small HumanoidNav: implementation notes}
+\rhead{\small\thepage}
+
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\definecolor{codebg}{RGB}{247,247,247}
+\definecolor{codekw}{RGB}{0,60,140}
+\definecolor{codecm}{RGB}{110,110,110}
+\definecolor{codestr}{RGB}{150,40,40}
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecm}\itshape,
+  stringstyle=\color{codestr},
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{black!20},
+  breaklines=true, breakatwhitespace=false,
+  columns=fullflexible, keepspaces=true,
+  showstringspaces=false,
+  xleftmargin=2pt, xrightmargin=2pt,
+  aboveskip=6pt, belowskip=6pt,
+  captionpos=t,
+}
+\captionsetup[lstlisting]{font=small,labelfont=bf,singlelinecheck=false}
+
+\newtcolorbox{why}[1][]{colback=blue!3,colframe=blue!40!black,boxrule=0.5pt,
+  left=4pt,right=4pt,top=2pt,bottom=2pt,fonttitle=\bfseries\small,title={#1}}
+\newtcolorbox{evidence}[1][]{colback=orange!4,colframe=orange!60!black,boxrule=0.5pt,
+  left=4pt,right=4pt,top=2pt,bottom=2pt,fonttitle=\bfseries\small,title={#1}}
+
+\title{\textbf{RGB-only Navigation for the Unitree G1 in a Gaussian-Splat Warehouse}\\[3pt]
+\large Implementation notes: architecture, rewards, parameters and how they were chosen}
+\author{Olga Rybenchuk}
+\date{October 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+\noindent These notes describe the full implementation of the navigation stack: the control
+hierarchy, the task and scene, what the policy observes, every reward and penalty term with
+its weight, the terminations and curricula, the networks and PPO settings, domain
+randomisation, success-guided route sampling (SGS), the evaluation protocol, and the stair
+walker skill. The second half explains why each parameter has its value and how it changed
+after specific training results. Code excerpts are copied from the repository.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Overview and control hierarchy}
+%======================================================================
+
+The Unitree G1 walks through the Linden warehouse, reconstructed as a Gaussian splat. It gets a
+goal pose a few metres to tens of metres away and must reach it using only its head camera and
+its own body sensors (no map or lidar at run time). A frozen, pretrained walker moves the legs;
+only the navigator on top of it is trained.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{l l L}
+\toprule
+Layer & Rate & What it does \\
+\midrule
+Physics (PhysX) & 200 Hz ($dt=0.005$ s) & Rigid-body simulation, PD joint control \\
+Walker (SONIC encoder/decoder) & 50 Hz & Tracks a planned whole-body motion, outputs joint targets \\
+SONIC kinematic planner & on demand, $\geq 1$/s while moving & Turns a velocity or target-pose request into a reference motion \\
+Navigator (our RL policy) & 5 Hz (every 40 physics steps) & Camera + memory + goal $\rightarrow$ command $(v_x, v_y, \omega_z)$ \\
+\bottomrule
+\end{tabularx}
+\caption{Control layers. One navigator step is $0.2$ s.}
+\end{table}
+
+\subsection*{Command path from navigator to joints}
+\begin{enumerate}
+\item The policy outputs three numbers $(v_x, v_y, \omega_z)$.
+\item \textbf{Clip} to the safety envelope: $v_x\in[0,0.6]$ m/s, $v_y\in[-0.3,0.3]$ m/s,
+      $\omega_z\in[-0.8,0.8]$ rad/s.
+\item \textbf{Rate limit}: per step at most $(0.3, 0.2, 0.4)$ change.
+\item \textbf{SONIC translation} (\code{sonic/action.py}): the speed picks the mode (IDLE,
+      SLOW\_WALK, WALK above 0.8 m/s, which the cap never reaches); speeds are floored at
+      0.25 m/s; the facing target is integrated from $\omega_z$ with a 0.5 s lead and clamped to
+      $\pm 60^\circ$ of the current heading; the planner replans on changes or every 1 s.
+\item \textbf{Docking handover}: inside 0.5 m of the goal (released at 0.8 m), SONIC's planner
+      receives the goal pose directly (Section~\ref{sec:sonic}).
+\end{enumerate}
+
+%======================================================================
+\section{Task and scene}
+%======================================================================
+
+\begin{itemize}
+\item \textbf{Scene.} The splat is used for images. A 0.1 m walkable grid with precomputed
+  geodesic distance fields gives the walking distance from every cell to every goal candidate.
+  Physics uses a flat floor plus the scanned rack mesh. All robots share one scene.
+\item \textbf{Episode.} A spawn and a goal at 2--16 m walking distance, random spawn heading,
+  45 s per leg. The goal heading faces the nearest rack in 70\% of episodes ($\pm10^\circ$),
+  otherwise it is uniform.
+\item \textbf{Static obstacles.} Pallet, carton stack, crate, pole and 4 small slots (cartons,
+  tote, bollard), each active with probability 1.0, placed on or next to the shortest route, at
+  least 1.3 m from the spawn and 1 m from the goal. A flood-fill check removes boxes until the
+  goal is reachable.
+\item \textbf{Moving obstacles.} Two people (0.5--1.4 m/s) and one AMR (0.4--1.0 m/s), each
+  active with probability 0.7. They start at least 3 m ahead on the robot's route; 60\% walk
+  head-on, 40\% cross to random places; 50\% stop when the robot is within 1.2 m in front of them.
+\item \textbf{Goal chaining.} On success, with probability 0.5 the episode continues with a new
+  goal from where the robot stands (up to 3 times), keeping memory, boxes and people.
+\end{itemize}
+
+%======================================================================
+\section{Observations}
+%======================================================================
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{l c L}
+\toprule
+Term & Size & Definition \\
+\midrule
+\code{base_lin_vel} & 3 & Onboard estimate: true $+$ per-episode bias $\mathcal N(0,0.05)$ $+$ noise $\mathcal N(0,0.05)$ m/s \\
+\code{base_ang_vel} & 3 & IMU angular velocity \\
+\code{projected_gravity} & 3 & Gravity direction in the body frame \\
+\code{goal} & 3 & Unit direction to the goal in the yaw frame, distance$/5$ (clipped at 3) \\
+\code{goal_pose} & 4 & $\sin e_\psi$, $\cos e_\psi$, $\tanh(\Delta x/0.25)$, $\tanh(\Delta y/0.25)$ \\
+\code{last_action} & 3 & Previous command \\
+\code{camera} & vector & DINOv3 ViT-S/16 on a $224\times126$ image; patch tokens pooled to a $3\times4$ grid and PCA-reduced, plus the PCA-reduced CLS token \\
+\code{memory} & $18\times32\times32$ & BEV feature memory (below) \\
+\bottomrule
+\end{tabularx}
+\caption{Actor observations: everything is available on the real robot.}
+\end{table}
+
+\paragraph{BEV memory} (\code{splat/memory.py}). A $32\times32$ grid of 0.125 m cells
+($4\times4$ m), starting 1 m behind the robot and aligned with its heading. Channels: 16 PCA
+feature channels, confidence, and a seen-this-step mask. Every 0.2 s:
+\begin{enumerate}
+\item \textbf{Warp} the previous grid by odometry, with noise on purpose (2\% scale, 0.005 rad/step
+  yaw) and per-episode drift (3\% scale, 0.001 rad/step yaw).
+\item \textbf{Write} every floor cell the camera sees (inverse perspective mapping onto the floor
+  plane, no depth, calibrated camera pose).
+\item Unseen cells keep their feature; their confidence decays by $\times0.99$ per step.
+\end{enumerate}
+
+\paragraph{Critic (privileged).} The actor vector, plus a walking-distance hint
+(distance$/5$ and the route direction in the body frame) and a 108-ray scan
+($3\times36$, range 4 m) against the scanned racks. The critic does not see the memory.
+
+\paragraph{Labels (never inputs).} True occupancy on a $16\times16$ grid of 0.25 m cells
+(racks, walls, boxes, people) for the hazard head.
+
+%======================================================================
+\section{Rewards and penalties}
+\label{sec:rewards}
+%======================================================================
+
+Isaac Lab multiplies each term by its weight \emph{and} by the step time:
+\[
+r_t = \sum_i w_i \, f_i(s_t,a_t)\, \Delta t, \qquad \Delta t = 0.2\ \text{s}.
+\]
+The column ``effective'' is $w_i\cdot 0.2$; only ratios between terms matter for learning.
+Weights are those of the SONIC runs (code defaults in brackets where different).
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{l r L l}
+\toprule
+Term & Weight & Value per step & Effective \\
+\midrule
+\code{progress} & $+2.0$ & Decrease of walking distance around this episode's boxes, clipped to $\pm1$ m & $+0.4$ per metre \\
+\code{dock_progress} & $+10$ & Decrease of the docking potential $\phi$, clipped to $\pm0.5$ & $+2$ per unit $\phi$ \\
+\code{success} & $+10$ & 1 when \code{goal_reached} fires & $+2$ \\
+\code{waypoint} & $+10$ & 1 when a chained goal is reached & $+2$ \\
+\code{collision} & $-20$ [$-10$] & 1 on the collision termination & $-4$ \\
+\code{fall} & $-15$ [$-10$] & 1 on a fall termination & $-3$ \\
+\code{alive_cost} & $-0.015$ [$-0.01$] & 1 every step & $-0.003$/step \\
+\code{action_rate} & $-0.02$ [$-0.01$] & $\lVert a_t - a_{t-1}\rVert^2$ & smoothness \\
+\code{command_range} & $-0.5$ [0] & Sum of how far the raw action lies outside the clip & no ``walk backwards'' \\
+\code{proximity} & $-1.0$ [$-0.5$] & $\mathrm{relu}(0.4-d_\text{ray})/0.4$, racks, torso height & $0$ to $-0.2$ \\
+\code{rack_clearance} & $-2.0$ [0] & $\mathrm{relu}(0.4-c_\text{map})/0.4$, all heights & $0$ to $-0.4$ \\
+\code{foot_proximity} & $-1.0$ [0] & $\mathrm{relu}(0.3-d_\text{foot,box})/0.3$ & $0$ to $-0.2$ \\
+\bottomrule
+\end{tabularx}
+\caption{Navigator reward terms.}
+\end{table}
+
+\paragraph{Docking potential.} With $d$ the distance to the goal [m] and $e_\psi$ the heading
+error [rad],
+\[
+\phi = \min(d,1) + 1.0\cdot|e_\psi|\cdot\mathrm{clamp}\!\left(1-\frac{d}{0.5},\,0,\,1\right),
+\qquad r_\text{dock} = \mathrm{clip}(\phi_{t-1}-\phi_t,\,-0.5,\,0.5).
+\]
+Far away it rewards closing distance; in the last 0.5 m it increasingly rewards turning to the
+goal heading. Paying the \emph{change} of a potential cannot be farmed by stepping back and forth.
+
+\begin{lstlisting}[caption={Progress and docking potential (\code{mdp/warehouse.py}).}]
+def progress(self) -> torch.Tensor:
+    """Decrease of the walking distance (around this episode's boxes) since the last call [m]."""
+    geo = self.route_geodesic()
+    delta = self.last_geodesic - geo
+    self.last_geodesic = geo
+    return delta.clamp(-1.0, 1.0)
+
+def _dock_phi(self, xy=None, yaw=None, env_ids=None) -> torch.Tensor:
+    """Shaping potential: distance up to 1 m plus heading error, phased in over the last dock_yaw_gate [m]."""
+    ...
+    d = torch.linalg.norm(self.pos_command_w[ids, :2] - xy, dim=1).clamp(max=1.0)
+    e = math_utils.wrap_to_pi(self.goal_yaw[ids] - yaw).abs()
+    gate = (1.0 - d / self.cfg.dock_yaw_gate).clamp(0.0, 1.0)
+    return d + self.cfg.dock_yaw_weight * e * gate
+
+def dock_progress(self) -> torch.Tensor:
+    phi = self._dock_phi()
+    delta = self.last_dock_phi - phi
+    self.last_dock_phi = phi
+    return delta.clamp(-0.5, 0.5)
+\end{lstlisting}
+
+\begin{lstlisting}[caption={Dense pre-contact penalties (\code{mdp/warehouse.py}).}]
+def obstacle_proximity(env, sensor_cfg, margin, max_distance) -> torch.Tensor:
+    d = _ray_distances(env, sensor_cfg, max_distance).min(dim=1).values
+    return torch.relu(margin - d) / margin
+
+def command_out_of_range(env, low, high) -> torch.Tensor:
+    """How far the raw policy output lies outside the walker's command range (summed over vx, vy, wz)."""
+    a = env.action_manager.action
+    lo = torch.tensor(low, device=a.device, dtype=a.dtype)
+    hi = torch.tensor(high, device=a.device, dtype=a.dtype)
+    return (torch.relu(a - hi) + torch.relu(lo - a)).sum(dim=1)
+\end{lstlisting}
+
+%======================================================================
+\section{Terminations and success}
+%======================================================================
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{l L}
+\toprule
+Termination & Condition \\
+\midrule
+\code{goal_reached} & Docking: within 0.25 m \textbf{and} $|e_\psi|<20^\circ$, held for more than 5 consecutive steps (1 s). Without docking: within 0.5 m \\
+\code{collision} & Any body except the ankle links with contact force $>1$ N (racks, boxes, people, hands, knees, torso on the floor) \\
+\code{fall_tilt} & Body tilt $>0.8$ rad ($\approx46^\circ$) \\
+\code{fall_height} & Root height $<0.45$ m \\
+\code{time_out} & 45 s per leg; truncation, so PPO bootstraps the value \\
+\bottomrule
+\end{tabularx}
+\caption{Episode endings.}
+\end{table}
+
+\begin{lstlisting}[caption={Docking success with hold, and goal chaining (\code{mdp/warehouse.py}).}]
+def docked(self) -> torch.Tensor:
+    """Inside the position and heading tolerance for the required number of consecutive steps."""
+    radius, yaw_tol, hold = self.dock_tolerance()
+    inside = (self.goal_distance() < radius) & (self.yaw_error().abs() < yaw_tol)
+    self.dock_steps = torch.where(inside, self.dock_steps + 1, torch.zeros_like(self.dock_steps))
+    return self.dock_steps > hold
+
+def goal_reached(env, command_name, radius) -> torch.Tensor:
+    term = env.command_manager.get_term(command_name)
+    reached = term.docked() if term.cfg.dock else term.goal_distance() < radius
+    term.chained_now[:] = False
+    if term.cfg.chain_prob > 0.0 and term.eval_pairs is None and bool(reached.any()):
+        chain = reached & (torch.rand(env.num_envs, device=env.device) < term.cfg.chain_prob) \
+            & (term.chain_count < term.cfg.chain_max)
+        ids = chain.nonzero().flatten()
+        if len(ids):
+            term.sgs_record(ids, torch.ones(len(ids), dtype=torch.bool, device=env.device))
+            term.chain_goal(ids)
+            term.chain_count[ids] += 1
+            term.chained_now[ids] = True
+            env.episode_length_buf[ids] = 0
+            term.update_dock_curriculum(torch.ones(len(ids), dtype=torch.bool, device=env.device))
+            term.update_obstacle_curriculum(torch.zeros(len(ids), dtype=torch.bool, device=env.device))
+            reached = reached & ~chain
+    return reached
+\end{lstlisting}
+
+%======================================================================
+\section{Curricula}
+%======================================================================
+
+\begin{itemize}
+\item \textbf{Dock tolerance.} Level $L\in[0,1]$ interpolates geometrically from 0.5 m / $45^\circ$
+  to the final tolerance; the hold grows linearly to 1 s. Every 512 finished episodes $L$ moves
+  by $\pm0.05$: up if success $>70\%$, down if $<40\%$. Fixed at $L=1$ in the SONIC runs.
+\item \textbf{Obstacle density} scales the box and people probabilities, $\pm0.05$ per 512
+  episodes: up if collision + fall rate $<25\%$, down if $>40\%$.
+\item \textbf{SGS} chooses which routes to train on (Section~\ref{sec:sgs}).
+\end{itemize}
+
+\[
+r(L) = r_0\left(\frac{r_1}{r_0}\right)^{L},\qquad
+\psi_\text{tol}(L) = \psi_0\left(\frac{\psi_1}{\psi_0}\right)^{L},\qquad
+\text{hold}(L) = \mathrm{round}\!\left(\frac{L\cdot 1\,\text{s}}{0.2\,\text{s}}\right).
+\]
+
+\begin{lstlisting}[caption={Dock curriculum (\code{mdp/warehouse.py}).}]
+def dock_tolerance(self) -> tuple[float, float, int]:
+    L = self.dock_level
+    (r0, r1), (y0, y1) = self.cfg.dock_radius, self.cfg.dock_yaw_tol_deg
+    hold = int(round(L * self.cfg.dock_hold_s / self._env.step_dt))
+    return r0 * (r1 / r0) ** L, math.radians(y0 * (y1 / y0) ** L), hold
+
+def update_dock_curriculum(self, success: torch.Tensor, batch: int = 512) -> None:
+    ...
+    if self._dock_ends >= batch:
+        rate = self._dock_hits / self._dock_ends
+        step = self.cfg.dock_level_step
+        if rate > self.cfg.dock_promote:
+            self.dock_level = min(1.0, self.dock_level + step)
+        elif rate < self.cfg.dock_demote:
+            self.dock_level = max(0.0, self.dock_level - step)
+        self._dock_ends = self._dock_hits = 0
+\end{lstlisting}
+
+%======================================================================
+\section{Success-guided route sampling (SGS)}
+\label{sec:sgs}
+%======================================================================
+
+After Zhang et al., CoRL 2026 (arXiv:2610.12465). Enabled with \code{WH_SGS=1}.
+
+\begin{itemize}
+\item \textbf{Bank} of $N=1024$ fixed routes: spawn, goal, dock heading, boxes, and the people's
+  starts, targets, speeds and attentiveness. Lighting and image randomisation stay random.
+\item Each route keeps its last $H=12$ outcomes; $p$ is their mean. Routes with fewer than 2
+  outcomes count as $p=t$, so new routes are tried first and training starts uniform.
+\item \textbf{Outcome} = goal reached; with chaining only the first leg counts.
+\item \textbf{Refresh}: every 2048 finished episodes, 5\% of the routes are redrawn.
+\item \textbf{Near-goal starts} (\code{WH_NEAR_GOAL_PROB}): that share of routes spawns 0.5--1.5 m
+  from the goal with a random heading (training only).
+\end{itemize}
+
+\[
+w = (p+\varepsilon)^{\kappa t}\,(1-p+\varepsilon)^{\kappa(1-t)},\qquad
+P(i) = \frac{\exp(\log w_i / T)}{\sum_j \exp(\log w_j / T)},
+\]
+with $t=0.5$, $\kappa=5$, $\varepsilon=10^{-3}$, $T=2$.
+
+\begin{lstlisting}[caption={Sampling weights (\code{mdp/sgs.py}).}]
+def probabilities(self) -> torch.Tensor:
+    p, t, e = self.success_rate(), self.target, self.eps
+    w = ((p + e) ** (self.kappa * t) * (1 - p + e) ** (self.kappa * (1 - t))).clamp_min(e)
+    return torch.softmax(torch.log(w + e) / self.temperature, dim=0)
+\end{lstlisting}
+
+%======================================================================
+\section{SONIC walker and docking handover}
+\label{sec:sonic}
+%======================================================================
+
+\begin{itemize}
+\item The planner ONNX runs one robot per call (8.9 ms); the encoder/decoder track at 50 Hz.
+\item Planner speeds below 0.1 m/s are zeroed and the reference runs about 13\% slow, hence the
+  0.25 m/s floor.
+\item SONIC tracks orientation, not root position, so the planner frame drifts. The handover
+  re-anchors on the reference root every step.
+\item \textbf{Handover target}: $x^\star = x_\text{ref} + R(\psi)\,(2\,\Delta_b + 1.0\int\Delta_b\,dt)$,
+  integral capped at 0.3 m; inside 5 cm / $4.6^\circ$ the robot stands still (released at twice
+  that error).
+\end{itemize}
+
+\begin{lstlisting}[caption={Clip and rate limit of the command (\code{sonic/action.py}).}]
+def process_actions(self, actions: torch.Tensor) -> None:
+    a = torch.maximum(torch.minimum(actions, self._hi), self._lo)
+    if self._step is not None:
+        prev = torch.where((self._env.episode_length_buf == 0).unsqueeze(1),
+                           torch.zeros_like(a), self._raw_actions)
+        a = prev + torch.maximum(torch.minimum(a - prev, self._step), -self._step)
+    self._raw_actions[:] = a
+    ...
+\end{lstlisting}
+
+%======================================================================
+\section{Networks and learning}
+%======================================================================
+
+\paragraph{Actor.} CNN on the memory (3 convolutions, 32 channels, $3\times3$, stride 2:
+$32\times32\rightarrow4\times4\times32$), flattened and concatenated with the observation vector,
+then an MLP $[256,128]$ (ELU) outputs a Gaussian over $(v_x,v_y,\omega_z)$, initial std 0.35.
+Observations are normalised.
+
+\paragraph{Critic.} MLP $[256,128]$ on the actor vector plus the privileged terms.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{ll}
+\toprule
+Setting & Value \\
+\midrule
+Rollout & 24 steps per robot per iteration (4.8 s); 64 robots (SONIC), 192 (old walker) \\
+$\gamma$ / GAE $\lambda$ & 0.99 / 0.95 (horizon $\approx 100$ steps $\approx 20$ s) \\
+Learning rate & $5\cdot10^{-4}$, adaptive, KL target 0.01 \\
+Clip / value loss & 0.2 / coefficient 1.0, clipped \\
+Entropy & 0.003 \\
+Updates & 5 epochs $\times$ 4 mini-batches, max gradient norm 1.0 \\
+\bottomrule
+\end{tabular}
+\caption{PPO (rsl\_rl). $\gamma$, $\lambda$, clip and KL target are standard defaults, not tuned.}
+\end{table}
+
+\paragraph{Hazard head} (\code{rl/hazard.py}). A linear head maps the memory CNN output to 256
+logits ($16\times16$ occupancy). Loss: BCE with positive weight 3 (obstacle cells are the
+minority), only on cells seen at least once, added to the PPO loss with coefficient 0.5.
+rsl\_rl has no auxiliary-loss hook, so it uses PPO's symmetry-loss slot.
+
+\begin{lstlisting}[caption={Masked hazard loss (\code{rl/hazard.py}).}]
+def compute_loss(self, actor, batch, original_batch_size: int) -> torch.Tensor:
+    obs = batch.observations[:original_batch_size]
+    target = obs[self.target_group]                                   # (B, 1, s, s)
+    conf = obs[self.memory_group][:, -2:-1]
+    seen = F.adaptive_max_pool2d((conf > 0).float(), target.shape[-2:])
+    logits = actor.hazard_logits(obs).view_as(target)
+    pw = torch.tensor(self.pos_weight, device=logits.device)
+    bce = F.binary_cross_entropy_with_logits(logits.float(), target.float(),
+                                             pos_weight=pw, reduction="none")
+    return (bce * seen).sum() / seen.sum().clamp_min(1.0)
+\end{lstlisting}
+
+\paragraph{Teacher--student} (\code{WH_ROLE}, not used in the SONIC runs). A privileged teacher
+sees the route direction, a true $16\times16$ occupancy grid and the people's states; the RGB
+student is trained with PPO plus imitation, weight decaying from 2.0 to 0.1 over 600 iterations.
+
+%======================================================================
+\section{Domain randomisation}
+%======================================================================
+
+\begin{itemize}
+\item \textbf{Image}: brightness $\pm25\%$, contrast $\pm25\%$, saturation $\pm30\%$, channel gain
+  $\pm6\%$, noise $\sigma=0.02$.
+\item \textbf{Lighting}: world-locked light pools (gain $e^{\pm0.6}$), exposure $\pm0.7$ EV, gamma,
+  white balance $\pm0.1$; 30\% dark episodes lit by a robot lamp ($35^\circ$, matches hall lighting at
+  2 m); auto-exposure; low-light shot noise 0.03.
+\item \textbf{Camera}: pitch $\pm6^\circ$, height $\pm5$ cm per episode; 50\% of episodes get features one
+  step (0.2 s) late.
+\item \textbf{State estimation}: velocity bias and noise, odometry drift (Section 3).
+\end{itemize}
+
+%======================================================================
+\section{Evaluation protocol}
+%======================================================================
+
+\begin{itemize}
+\item 3 seeds (11--13) $\times$ 120 fixed routes; boxes and traffic fixed per route, so every
+  checkpoint sees identical episodes. Full obstacle density, 16 robots.
+\item Metrics: success, collision, fall, timeout, timeouts within 0.5 m of the goal, SPL.
+\item Comparisons: paired bootstrap 95\% confidence intervals on the same routes.
+\item Videos (\code{--record}): camera tiles with goal ring, dock arrow and distance; BEV memory
+  panels; a map.
+\end{itemize}
+
+%======================================================================
+\section{Stair walker (separate skill)}
+%======================================================================
+
+SONIC cannot climb stairs as released: its training drops clips named ``stair'' or ``climb'',
+the policy has no height map, and the planner has no terrain input. The task
+\code{Isaac-Stairs-Walker-G1-v0}, defined in \code{config/g1/stairs_env_cfg.py}, is built on
+Isaac Lab's G1 rough-terrain task.
+
+\begin{itemize}
+\item \textbf{Control}: 50 Hz ($\Delta t = 0.02$ s), joint position targets (scale 0.5, 37 joints),
+  20 s episodes.
+\item \textbf{Inputs} (310 values): velocity, angular velocity, gravity, command, joint positions
+  and velocities, last action, and a 187-point height scan ($1.6\times1.0$ m at 0.1 m).
+\item \textbf{Terrain}: stairs up 30\%, down 30\%, narrow treads (26 cm) 10\%, flat, rough and
+  slopes 10\% each; risers 4 $\rightarrow$ 18 cm over 10 rows; treads 30 cm.
+\item \textbf{Curriculum}: promote after walking more than 4 m, demote when covering less than half
+  the commanded distance.
+\item \textbf{Commands}: $v_x$ 0--0.8, $v_y$ $\pm0.3$, $\omega_z$ $\pm0.8$; half steer by heading.
+\end{itemize}
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{l r L}
+\toprule
+Term & Weight & Meaning \\
+\midrule
+\code{termination_penalty} & $-200$ & Torso touches the ground \\
+\code{track_lin_vel_xy_exp} & $+1.0$ & $\exp(-\lVert v_\text{cmd}-v\rVert^2/0.25)$ \\
+\code{track_ang_vel_z_exp} & $+2.0$ & Same for yaw rate \\
+\code{feet_air_time} & $+0.5$ & Steps longer than 0.4 s (lift the feet) \\
+\code{feet_slide} & $-0.1$ & Foot velocity while in contact \\
+\code{feet_stumble} & $-1.0$ & Toe pushed sideways harder than $2\times$ its vertical load \\
+\code{undesired_contacts} & $-1.0$ & Knee contact $>1$ N \\
+\code{flat_orientation_l2} & $-1.0$ & Body tilt \\
+\code{ang_vel_xy_l2} & $-0.05$ & Roll and pitch rates \\
+\code{dof_pos_limits} & $-1.0$ & Ankles near their limits \\
+\code{joint_deviation_*} & $-0.1$ / $-0.05$ & Stay near the default pose (fingers $-0.05$) \\
+\code{action_rate_l2} & $-0.005$ & Smoothness \\
+\code{dof_acc_l2} / \code{dof_torques_l2} & $-1.25\cdot10^{-7}$ / $-1.5\cdot10^{-7}$ & Energy and jerk on the legs \\
+\bottomrule
+\end{tabularx}
+\caption{Stair walker rewards.}
+\end{table}
+
+\begin{lstlisting}[caption={Degraded height scan and stumble penalty (\code{mdp/stairs.py}).}]
+def feet_stumble(env, sensor_cfg, ratio: float = 2.0, min_force: float = 5.0) -> torch.Tensor:
+    """1 where a foot is pushed sideways harder than ratio times its vertical load."""
+    sensor = env.scene.sensors[sensor_cfg.name]
+    f = sensor.data.net_forces_w.torch[:, sensor_cfg.body_ids, :]
+    horizontal = torch.linalg.norm(f[..., :2], dim=-1)
+    return ((horizontal > ratio * f[..., 2].abs()) & (horizontal > min_force)).any(dim=1).float()
+
+class height_scan_dr(ManagerTermBase):
+    def __call__(self, env, sensor_cfg, offset=0.5, bias=0.0, noise=0.0, dropout=0.0):
+        sensor = env.scene.sensors[sensor_cfg.name]
+        h = sensor.data.pos_w.torch[:, 2].unsqueeze(1) - sensor.data.ray_hits_w.torch[..., 2] - offset
+        h = torch.nan_to_num(h, nan=0.0, posinf=1.0, neginf=-1.0) + self.bias
+        if noise > 0.0:
+            h = h + (torch.rand_like(h) * 2 - 1) * noise
+        if dropout > 0.0:
+            drop = torch.rand_like(h) < dropout
+            h = torch.where(drop, h.median(dim=1, keepdim=True).values, h)
+        return h.clamp(-1.0, 1.0)
+\end{lstlisting}
+
+\paragraph{Next phases.} An elevation layer in the BEV memory (RGB-predicted, depth camera as a
+baseline); a student walker reading that estimated elevation; a platform with stairs inserted
+into the warehouse splat.
+
+\newpage
+%======================================================================
+\section{Why the parameters have their values}
+%======================================================================
+
+Most values came from a specific failure in one run that the next run fixed. Some are standard
+defaults that were never tuned; these are marked as such.
+
+\subsection{Starting values (Run 1)}
+
+\begin{why}[Initial reward scale]
+\begin{itemize}
+\item Progress $+2$/m, success $+10$, collision and fall $-10$: the success bonus equals about 5 m
+  of progress, so reaching the goal clearly beats wandering; a crash cancels a whole success.
+\item Time $-0.01$/step: small enough not to beat progress, but standing still always loses.
+\item Success radius 0.5 m: about one body width plus the walker's stopping distance.
+\item Routes 1.5--8 m in 30 s: the old walker averages 0.5--0.8 m/s.
+\item Camera $224\times126$, pitched $15^\circ$ down, $90^\circ$ HFOV: sees the floor ahead and rack faces;
+  cheap to render for 192 robots.
+\item PPO $\gamma=0.99$, $\lambda=0.95$, clip 0.2: standard defaults (not tuned).
+\end{itemize}
+\end{why}
+
+\begin{evidence}[Result]
+94\% success, 3\% collisions. The blind baseline reached 92\% with twice the collisions: without
+obstacles the camera barely mattered, so boxes came next.
+\end{evidence}
+
+\subsection{Run 3: the progress reward was lying}
+
+\begin{evidence}[Evidence]
+The walking distance ignored boxes, so walking straight into a box counted as progress.
+Collisions stayed at 8\%.
+\end{evidence}
+\begin{why}[Change]
+\begin{itemize}
+\item Recompute the distance field around each episode's boxes (\code{route_around_boxes}).
+\item Collision $-10\rightarrow-20$, fall $-10\rightarrow-15$, time $-0.01\rightarrow-0.015$, action rate
+  $-0.01\rightarrow-0.02$, proximity $-0.5\rightarrow-1.0$.
+\end{itemize}
+Result: collisions $8\%\rightarrow5\%$, success $87\%\rightarrow91\%$.
+\end{why}
+
+\subsection{Run 4: BEV memory and foot proximity}
+
+\begin{evidence}[Evidence]
+Remaining collisions happened after the box had left the camera view (blind within about 1.2 m
+of the feet).
+\end{evidence}
+\begin{why}[Change and sizing]
+\begin{itemize}
+\item Memory $4\times4$ m, 1 m behind: covers the blind zone plus a few steps of lookahead.
+\item 12.5 cm cells: the smallest boxes ($\approx0.3$ m) span at least 2 cells.
+\item Decay 0.99/step: confidence halves in about 14 s, longer than walking past a box.
+\item Foot proximity $-1.0$ within 0.3 m: the body-height ray scan cannot see low boxes.
+\end{itemize}
+Eval: success $87.5\%\rightarrow97.5\%$, falls $12.5\%\rightarrow0\%$.
+\end{why}
+
+\subsection{Run 5: longer routes}
+Routes 2--16 m, so episodes went from 30 to 45 s (16 m at $\approx0.5$ m/s around racks takes 30 s or
+more).
+
+\subsection{Run 6 analysis: falls came from bang-bang commands}
+
+\begin{evidence}[Evidence (fall traces)]
+Before a fall the navigator flipped forward speed $0\leftrightarrow1$ m/s between consecutive 0.2 s
+steps. Median tracking error 1.27 m/s before falls vs 0.46 m/s normally; 3 of 6 falls had a
+person within 0.6 m. The $-0.02$ jerk penalty was too weak.
+\end{evidence}
+\begin{why}[Change]
+A hard rate limit of $(0.3, 0.2, 0.4)$ per step ($1.5$ m/s$^2$, $1$ m/s$^2$, $2$ rad/s$^2$). A limit
+cannot be traded away like a penalty. Commands start from zero each episode.
+\end{why}
+
+\subsection{\texorpdfstring{Runs 7 $\rightarrow$ 8}{Runs 7 to 8}: heading was not learned}
+
+\begin{evidence}[Evidence]
+20\% of eval episodes timed out standing at the goal without turning. The turn command pointed
+the right way 51\% of the time (chance). The curriculum started at ``any heading'', so position
+alone earned success.
+\end{evidence}
+\begin{why}[Change]
+\begin{itemize}
+\item Docking potential with the heading term gated to the last 0.5 m (no fight with path
+  following); distance capped at 1 m (only shapes the final approach).
+\item Weight 10: heading reward per step $\approx6$--$7\times$ stronger; position pull near the goal doubled.
+\item Heading tolerance starts at $45^\circ$ instead of ``any''.
+\end{itemize}
+Curriculum reached 13 cm / $12^\circ$ (was $21^\circ$); successful dockings end at $4^\circ$.
+\end{why}
+
+\subsection{Run 8 analysis: robots tried to walk backwards}
+
+\begin{evidence}[Evidence]
+At the goal the policy asked for $v_x<0$; the walker clips it to 0, so the robot froze. Full
+obstacles gave 17\% collisions and 10\% falls, vs 2\% and 0\% without.
+\end{evidence}
+\begin{why}[Change (Run 9)]
+Out-of-range penalty $-0.5$; obstacle curriculum from 40\% density; box probability 1.0 to match
+the eval.
+\end{why}
+
+\subsection{Dock tolerance}
+
+\begin{why}[Why 10 cm / 15$^\circ$, then 25 cm / 20$^\circ$]
+\begin{itemize}
+\item A P controller with the true pose settles 6--7 cm off: 5 cm (then 8 cm) was impossible, so
+  10 cm / $15^\circ$ (Run 10).
+\item SONIC cannot step slower than about 0.2 m/s; in the Run 14 eval 28\% of routes timed out
+  within 0.5 m of the goal: 25 cm / $20^\circ$.
+\item Geometric interpolation: every curriculum step tightens by the same factor.
+\end{itemize}
+\end{why}
+
+\subsection{Run 11: rack clearance and chaining}
+
+\begin{evidence}[Evidence (36-waypoint test)]
+6 failed legs: 3 rack collisions with the body centre 0.21--0.25 m from the rack (shoulder clip),
+3 people walking into the robot. Training never started a leg docked at a rack with people around.
+\end{evidence}
+\begin{why}[Change]
+\begin{itemize}
+\item Rack clearance $-2.0$ within 0.4 m, from the scene map (all heights). Every goal is at least
+  0.45 m from a rack, so it never fights docking.
+\item Chaining 50\%, up to 3 legs.
+\item \code{DOCK_LEVEL=1}, \code{OBSTACLE_LEVEL_INIT=1.0}: curriculum levels are not saved in
+  checkpoints.
+\end{itemize}
+\end{why}
+
+\subsection{Runs 12--13: realistic inputs, teacher, student}
+
+\begin{evidence}[Results (paired, 360 routes)]
+\begin{itemize}
+\item Realistic vs exact inputs: $+2.8$ points $[-0.8, +6.1]$: no measurable cost.
+\item Privileged teacher vs RGB: $+3.6$ $[-0.3, +7.8]$: perfect perception adds a few points at most.
+\item Student vs RGB: $-3.3$ $[-7.5, +0.8]$: distillation did not help.
+\end{itemize}
+\end{evidence}
+\begin{why}[Consequence]
+Velocity bias/noise 0.05 m/s and odometry drift 3\% / 0.001 rad per step (leg-odometry level) are
+kept on. Remaining failures come from planning and the walker, part of the reason to move to SONIC.
+\end{why}
+
+\subsection{SONIC settings}
+
+\begin{why}[Values]
+\begin{itemize}
+\item Clip 0.6 / 0.3 / 0.8: requested ``a bit faster'' than ASENA's 0.35 m/s safety cap.
+\item Speed floor 0.25 m/s: SONIC steps in place below about 0.1 m/s and the reference runs 13\% slow.
+\item Handover gain 2: one plan covers about half the requested displacement (offline probe).
+\item Integral $k_i=1.0$ capped at 0.3 m: without it the robot stalled at 10--17 cm (58\%); with it
+  87.5\% and no timeouts (oracle, strict 10 cm).
+\item 64 robots: the planner runs one robot per call, so step time grows with the robot count.
+\end{itemize}
+\end{why}
+
+\subsection{SGS settings}
+
+\begin{why}[Values]
+\begin{itemize}
+\item $N=1024$, $H=12$: about 25 finished episodes per iteration at 64 robots, i.e. about 12 visits
+  per route per 500 iterations.
+\item $\varepsilon=10^{-3}$ (paper $10^{-8}$): with the paper's value unsolved routes were picked about
+  $1500\times$ less often; with $10^{-3}$ frontier routes are preferred about $3\times$ and none starve.
+\item $t=0.5$, $\kappa=5$: from the paper, not tuned.
+\item Refresh 5\% per 2048 episodes: the bank does not become a memorised training set.
+\end{itemize}
+\end{why}
+
+\subsection{Stair walker settings}
+
+\begin{why}[Values]
+\begin{itemize}
+\item Risers 4 $\rightarrow$ 18 cm: industrial stairs are about 17--18 cm; start near flat.
+\item Treads 30 cm plus a 26 cm variant: industrial range 25--30 cm.
+\item Scan degradation (3 cm offset, $\pm5$ cm noise, 5\% dropout): estimates of a drifting
+  camera-built map, not yet measured.
+\item Stumble ratio $2\times$ and 5 N floor: ignore normal heel-strike friction.
+\item Other terms: Isaac Lab's tested G1 rough recipe; feet air time $0.25\rightarrow0.5$ to clear steps.
+\end{itemize}
+\end{why}
+
+%======================================================================
+\section{Summary of parameter changes}
+%======================================================================
+
+\begin{longtable}{p{3.4cm} p{5.2cm} p{6.6cm}}
+\toprule
+Parameter & Start $\rightarrow$ now & Evidence \\
+\midrule
+\endhead
+Progress distance & straight field $\rightarrow$ around boxes & Walking into boxes counted as progress \\
+Collision / fall & $-10/-10 \rightarrow -20/-15$ & 8\% collisions traded for speed \\
+Proximity & $-0.5\rightarrow-1.0$ & Same run \\
+Foot proximity & none $\rightarrow-1.0$ & Low boxes invisible to the ray scan \\
+Episode length & 30 $\rightarrow$ 45 s & Routes up to 16 m \\
+Rate limit & none $\rightarrow(0.3,0.2,0.4)$ & Falls followed $0\leftrightarrow1$ m/s flips \\
+Heading reward & weak, any heading $\rightarrow$ $6$--$7\times$, last 0.5 m, from $45^\circ$ & Turn direction at goal 51\% right \\
+Out-of-range & $0\rightarrow-0.5$ & Froze asking to walk backwards \\
+Box density & $0.6\rightarrow0.8\rightarrow1.0$ (curriculum from 0.4) & Match eval; obstacles caused falls \\
+Dock tolerance & 5 $\rightarrow$ 8 $\rightarrow$ 10 cm/$15^\circ$ $\rightarrow$ 25 cm/$20^\circ$ & P controller settles 6--7 cm; SONIC cannot creep \\
+Rack clearance & none $\rightarrow-2.0$ at 0.4 m & Shoulder clips at 0.21--0.25 m \\
+Chaining & none $\rightarrow$ 50\%, 3 legs & Deployment starts docked with people around \\
+Docking handover & none $\rightarrow$ gain 2 + integral 1.0 & Stall at 10--17 cm: 58\% $\rightarrow$ 87.5\% \\
+SGS $\varepsilon$ & $10^{-8}\rightarrow10^{-3}$ & Avoid starving routes at our scale \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\appendix
+\section{How settings reach the code}
+%======================================================================
+
+Every number lives in \code{research/warehouse_knobs.py} and can be overridden for one run with an
+environment variable \code{WH_<NAME>}:
+
+\begin{lstlisting}[caption={Knob override (\code{research/warehouse_knobs.py}).}]
+def _env(name, default):
+    raw = _os.environ.get(f"WH_{name}")
+    if raw is None:
+        return default
+    return type(default)(raw) if isinstance(default, (int, float, str)) and not isinstance(default, bool) \
+        else _json.loads(raw)
+
+PROGRESS_WEIGHT: float = _env("PROGRESS_WEIGHT", 2.0)       # per metre of geodesic progress
+SUCCESS_WEIGHT: float = _env("SUCCESS_WEIGHT", 10.0)
+COLLISION_WEIGHT: float = _env("COLLISION_WEIGHT", -10.0)   # non-foot contact (terminates)
+\end{lstlisting}
+
+\begin{lstlisting}[language=bash,caption={Example: one-off variant of two knobs.}]
+for v in $(env | grep -oE '^WH_[A-Z_0-9]+'); do unset $v; done
+WH_RACK_CLEAR_MARGIN=0.5 WH_COLLISION_WEIGHT=-25 \
+  pixi run isaacsim-python external/IsaacLab/scripts/reinforcement_learning/train.py \
+  --rl_library rsl_rl --task Isaac-Navigation-Warehouse-G1-v0 --headless
+\end{lstlisting}
+
+\section{File map}
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{l L}
+\toprule
+File & Contents \\
+\midrule
+\code{research/warehouse_knobs.py} & Every parameter \\
+\code{config/g1/warehouse_env_cfg.py} & Scene, observations, rewards, terminations, curricula \\
+\code{mdp/warehouse.py} & Goal command, route fields, obstacles, reward and observation functions \\
+\code{mdp/sgs.py} & Success-guided sampler \\
+\code{mdp/stairs.py}, \code{config/g1/stairs_env_cfg.py} & Stair walker \\
+\code{sonic/} & SONIC walker, planner wrapper, docking handover \\
+\code{splat/} & Renderer, DINO encoder, BEV memory, lighting DR \\
+\code{rl/hazard.py}, \code{rl/distill.py} & Hazard loss, teacher--student \\
+\code{scripts/splat/eval_nav.py} & Fixed-route evaluation and videos \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}

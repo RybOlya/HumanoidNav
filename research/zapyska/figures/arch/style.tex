@@ -1,0 +1,29 @@
+% Shared look of the thesis TikZ figures (arch_fig, fig_memory, fig_training, fig_behaviour).
+\usepackage{fontspec}
+\setmainfont{Noto Sans}
+\usepackage{amsmath}
+\usetikzlibrary{arrows.meta,calc,positioning,fit,backgrounds}
+
+\definecolor{frozen}{HTML}{F7D38A}
+\definecolor{trained}{HTML}{9CC9F0}
+\definecolor{geom}{HTML}{A8DDB0}
+\definecolor{edge}{HTML}{3A3A3A}
+\definecolor{tok}{HTML}{5B9BD5}
+\definecolor{panel}{HTML}{F3F5F8}
+\definecolor{paneledge}{HTML}{C9CED6}
+\definecolor{head}{HTML}{4A5568}
+\definecolor{note}{HTML}{666666}
+\definecolor{bad}{HTML}{D9534F}
+\definecolor{good}{HTML}{3C9D5D}
+\definecolor{seen}{HTML}{F2C744}
+
+\tikzset{
+  >={Stealth[length=7pt,width=5.5pt]},
+  flow/.style={->, draw=edge, line width=0.9pt},
+  priv/.style={->, draw=note, line width=0.8pt, dash pattern=on 4pt off 3pt},
+  blk/.style={draw=edge, line width=0.8pt, line join=round},
+  box/.style={blk, rounded corners=4pt, align=center, inner sep=6pt},
+  pnl/.style={fill=panel, draw=paneledge, line width=0.8pt, rounded corners=8pt},
+  note/.style={text=note, font=\footnotesize},
+  title/.style={text=head, font=\bfseries},
+}

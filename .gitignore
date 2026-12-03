@@ -21,3 +21,43 @@ assets/scenes/*
 !assets/scenes/linden_warehouse/
 assets/scenes/linden_warehouse/*
 !assets/scenes/linden_warehouse/alignment.json
+external/GR00T-WholeBodyControl/
+assets/people/
+
+# environments (any depth)
+**/.pixi/*
+!/.pixi/config.toml
+**/.venv/
+*.egg-info/
+
+# logs can contain environment dumps (API keys): never commit them
+*.log
+nohup.out
+
+# evaluation results: keep the summaries (json/csv/md/yaml), not media or traces
+final_eval/**/*.mp4
+final_eval/**/*.png
+final_eval/**/*.pdf
+final_eval/**/*.npz
+final_eval/**/*.pgm
+final_eval/**/*.txt
+final_eval/leake_broken_render/
+*.pt
+*.onnx
+
+# thesis build outputs and private drafts
+research/zapyska/poyasnyuvalna_zapyska_rybenchuk*.docx
+research/zapyska/poyasnyuvalna_zapyska_rybenchuk*.pdf
+research/zapyska/formulas/auto/
+research/*.docx
+article/**/*.pdf
+.~lock.*
+*.tmp
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
+article/*.docx
+article/*.tif
+thesis/*.docx

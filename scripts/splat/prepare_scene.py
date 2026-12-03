@@ -228,7 +228,8 @@ def save_navmap_png(nav: dict, path: str) -> None:
 # Collision mesh
 # ---------------------------------------------------------------------------
 
-def write_obstacle_usd(pts: np.ndarray, tris: np.ndarray, nav: dict, path: str, voxel: float) -> None:
+def write_obstacle_usd(pts: np.ndarray, tris: np.ndarray, nav: dict, path: str, voxel: float,
+                       floor_cut: float = FLOOR_TOL) -> None:
     import open3d as o3d
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, Vt
 
@@ -242,7 +243,7 @@ def write_obstacle_usd(pts: np.ndarray, tris: np.ndarray, nav: dict, path: str, 
     inside = (ij >= 0).all(1) & (ij < np.array(nav["free"].shape)).all(1)
     near = np.zeros(len(tris), dtype=bool)
     near[inside] = dist_to_free[ij[inside, 0], ij[inside, 1]] < reach
-    keep = (tz.max(1) > FLOOR_TOL) & (tz.min(1) < 2.2) & near
+    keep = (tz.max(1) > floor_cut) & (tz.min(1) < 2.2) & near
     sub = tris[keep]
     used, inv = np.unique(sub, return_inverse=True)
     mesh = o3d.geometry.TriangleMesh(
@@ -296,7 +297,54 @@ def quat_mul_wxyz(q1: np.ndarray, q2: np.ndarray) -> np.ndarray:
     ], axis=1)
 
 
-def export_gaussians(usdz: str, T: np.ndarray, nav: dict, path: str, min_opacity: float, margin: float) -> None:
+def floor_height_field(pts: np.ndarray, tris: np.ndarray, cell: float = 1.0, sigma: float = 1.5):
+    """Smoothed floor height z_f(x, y) from the lowest near-horizontal surface per ``cell`` [m] square.
+
+    Scans of streets and tunnels are not flat; subtracting z_f flattens them onto the training ground plane.
+    """
+    n, area, cen = face_normals(pts, tris)
+    m = (np.abs(n[:, 2]) > 0.95) & (np.abs(cen[:, 2]) < 0.6)
+    c = cen[m]
+    lo = c[:, :2].min(0) - cell
+    shape = np.ceil((c[:, :2].max(0) + cell - lo) / cell).astype(int)
+    ij = np.floor((c[:, :2] - lo) / cell).astype(int)
+    zf = np.full(shape, np.inf)
+    order = np.argsort(c[:, 2])
+    cnt = np.zeros(shape, dtype=np.int32)
+    for k in order:
+        a, b = ij[k]
+        cnt[a, b] += 1
+        if cnt[a, b] == 5 and not np.isfinite(zf[a, b]):
+            zf[a, b] = c[k, 2]
+    have = np.isfinite(zf)
+    idx = ndimage.distance_transform_edt(~have, return_distances=False, return_indices=True)
+    zf = zf[tuple(idx)]
+    zf = ndimage.gaussian_filter(zf, sigma / cell, mode="nearest")
+    print(f"[terrain] floor height {zf.min():+.2f}..{zf.max():+.2f} m on {shape} cells of {cell} m")
+
+    def f(xy: np.ndarray) -> np.ndarray:
+        g = np.clip(np.floor((xy - lo) / cell).astype(int), 0, np.array(shape) - 1)
+        return zf[g[:, 0], g[:, 1]]
+    return f
+
+
+def nurec_volume_transform(usdz: str) -> np.ndarray:
+    """Local-to-world 4x4 (column-vector) of the NuRec volume; some exports store the gaussians scaled."""
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.Open(usdz)
+    cache = UsdGeom.XformCache()
+    for prim in stage.Traverse():
+        a = prim.GetAttribute("omni:nurec:isNuRecVolume")
+        if a and a.Get():
+            G = np.asarray(cache.GetLocalToWorldTransform(prim)).T
+            print(f"[gaussians] volume transform scale {np.cbrt(np.linalg.det(G[:3, :3])):.4f}, offset {np.round(G[:3, 3], 3)}")
+            return G
+    return np.eye(4)
+
+
+def export_gaussians(usdz: str, T: np.ndarray, nav: dict, path: str, min_opacity: float, margin: float,
+                     floor_fn=None) -> None:
     import msgpack
     import torch
 
@@ -310,9 +358,15 @@ def export_gaussians(usdz: str, T: np.ndarray, nav: dict, path: str, min_opacity
         shape = sd[pre + key + ".shape"]
         return np.frombuffer(sd[pre + key], dtype=np.float16).reshape(shape)
 
-    pos = arr("positions").astype(np.float32)
+    G = nurec_volume_transform(usdz)
+    s_g = float(np.cbrt(np.linalg.det(G[:3, :3])))
+    R_g = G[:3, :3] / s_g
+    T = T @ np.block([[R_g, G[:3, 3:]], [np.zeros((1, 3)), np.ones((1, 1))]])
+    pos = arr("positions").astype(np.float32) * s_g
     n0 = len(pos)
     pos = pos @ T[:3, :3].T.astype(np.float32) + T[:3, 3].astype(np.float32)
+    if floor_fn is not None:
+        pos[:, 2] -= floor_fn(pos[:, :2]).astype(np.float32)
     opacity = 1.0 / (1.0 + np.exp(-arr("densities")[:, 0].astype(np.float32)))
 
     lo = nav["origin"] - margin
@@ -328,7 +382,7 @@ def export_gaussians(usdz: str, T: np.ndarray, nav: dict, path: str, min_opacity
     out = {
         "means": torch.from_numpy(pos[keep]),
         "quats": torch.from_numpy(q.astype(np.float32)),
-        "log_scales": torch.from_numpy(arr("scales")[keep].astype(np.float32)),
+        "log_scales": torch.from_numpy(arr("scales")[keep].astype(np.float32) + np.float32(np.log(s_g))),
         "opacities": torch.from_numpy(opacity[keep]),
         "sh0": torch.from_numpy(arr("features_albedo")[keep].astype(np.float32)),
         # (N, 45) as stored by 3dgrut; the renderer reshapes it to (N, 15, 3).
@@ -348,6 +402,9 @@ def main() -> None:
     ap.add_argument("--min_opacity", type=float, default=0.02)
     ap.add_argument("--margin", type=float, default=2.0, help="gaussian crop margin around the navmap [m]")
     ap.add_argument("--skip_gaussians", action="store_true")
+    ap.add_argument("--terrain", action="store_true", help="flatten an uneven floor onto z = 0")
+    ap.add_argument("--floor_cut", type=float, default=FLOOR_TOL,
+                    help="drop collision triangles lower than this [m]; scanned floor roughness trips the walker")
     ap.add_argument("--only_navfields", action="store_true", help="rebuild navfields.npz from an existing navmap")
     args = ap.parse_args()
 
@@ -361,17 +418,24 @@ def main() -> None:
     print(f"[mesh] {len(pts)} vertices, {len(tris)} triangles")
     T = estimate_alignment(pts, tris)
     pts = pts @ T[:3, :3].T + T[:3, 3]
+    floor_fn = None
+    if args.terrain:
+        floor_fn = floor_height_field(pts, tris)
+        pts[:, 2] -= floor_fn(pts[:, :2])
+        with open(os.path.join(out, "terrain.json"), "w") as f:
+            json.dump({"note": "mesh and gaussians shifted by -z_f(x, y); the USDZ visual is not"}, f)
 
     nav = build_navmap(pts, tris, args.robot_radius)
     np.savez_compressed(os.path.join(out, "navmap.npz"), **nav)
     save_navmap_png(nav, os.path.join(out, "navmap.png"))
-    write_obstacle_usd(pts, tris, nav, os.path.join(out, "obstacles.usd"), args.collision_voxel)
+    write_obstacle_usd(pts, tris, nav, os.path.join(out, "obstacles.usd"), args.collision_voxel,
+                       args.floor_cut)
     with open(os.path.join(out, "alignment.json"), "w") as f:
         json.dump({"usdz": os.path.abspath(args.usdz), "world_from_splat": T.tolist()}, f, indent=2)
     build_nav_fields(out)
     if not args.skip_gaussians:
         del pts, tris
-        export_gaussians(args.usdz, T, nav, os.path.join(out, "gaussians.pt"), args.min_opacity, args.margin)
+        export_gaussians(args.usdz, T, nav, os.path.join(out, "gaussians.pt"), args.min_opacity, args.margin, floor_fn)
 
 
 if __name__ == "__main__":

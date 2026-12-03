@@ -1,0 +1,69 @@
+% Behaviour along a chain of goals (thesis fig. 3.5). Build: ./build_fig.sh fig_behaviour
+\documentclass[tikz,border=3pt]{standalone}
+\input{style.tex}
+
+\ifdefined\uk
+  \newcommand\Bgo{Рух до цілі}
+  \newcommand\Bgos{навігатор, 5 Гц}
+  \newcommand\Byield{Поступитися}
+  \newcommand\Byields{сповільнення, зупинка}
+  \newcommand\Bdock{Стикування}
+  \newcommand\Bdocks{поза цілі $\rightarrow$ планувальник SONIC}
+  \newcommand\Bhold{Утримання}
+  \newcommand\Bholds{1 с у допуску}
+  \newcommand\Bend{Кінець епізоду}
+  \newcommand\Eperson{людина / AMR попереду}
+  \newcommand\Eclear{прохід вільний}
+  \newcommand\Enear{$d < 0{,}5$ м}
+  \newcommand\Efar{$d > 0{,}8$ м}
+  \newcommand\Ein{$d < 0{,}3$ м, $|e_\psi| < 30^\circ$}
+  \newcommand\Enext{наступна ціль ланцюга (80 \%)}
+  \newcommand\Ehit{зіткнення, падіння, час}
+  \newcommand\Llearned{навчена поведінка}
+  \newcommand\Lrule{правило команди цілі}
+\else
+  \newcommand\Bgo{Go to goal}
+  \newcommand\Bgos{navigator, 5 Hz}
+  \newcommand\Byield{Yield}
+  \newcommand\Byields{slow down, stop}
+  \newcommand\Bdock{Dock}
+  \newcommand\Bdocks{goal pose $\rightarrow$ SONIC planner}
+  \newcommand\Bhold{Hold}
+  \newcommand\Bholds{1 s inside tolerance}
+  \newcommand\Bend{Episode ends}
+  \newcommand\Eperson{person / AMR ahead}
+  \newcommand\Eclear{aisle clear}
+  \newcommand\Enear{$d < 0.5$ m}
+  \newcommand\Efar{$d > 0.8$ m}
+  \newcommand\Ein{$d < 0.3$ m, $|e_\psi| < 30^\circ$}
+  \newcommand\Enext{next goal of the chain (80 \%)}
+  \newcommand\Ehit{collision, fall, timeout}
+  \newcommand\Llearned{learned behaviour}
+  \newcommand\Lrule{goal-command rule}
+\fi
+
+\begin{document}
+\begin{tikzpicture}[x=1mm, y=1mm, st/.style={box, minimum width=34mm, minimum height=14mm}]
+\node[st, fill=trained] (go) at (0,0) {\textbf{\Bgo}\\[-1pt]\footnotesize\color{note}\Bgos};
+\node[st, fill=trained] (yield) at (0,-32) {\textbf{\Byield}\\[-1pt]\footnotesize\color{note}\Byields};
+\node[st, fill=frozen] (dock) at (58,0) {\textbf{\Bdock}\\[-1pt]\footnotesize\color{note}\Bdocks};
+\node[st, fill=geom] (hold) at (130,0) {\textbf{\Bhold}\\[-1pt]\footnotesize\color{note}\Bholds};
+\node[st, fill=white, draw=bad] (end) at (58,-32) {\textbf{\Bend}\\[-1pt]\footnotesize\color{note}\Ehit};
+
+\draw[flow, dashed] ([xshift=-5mm]go.south) -- node[left, font=\footnotesize] {\Eperson} ([xshift=-5mm]yield.north);
+\draw[flow, dashed] ([xshift=5mm]yield.north) -- ([xshift=5mm]go.north |- yield.north) -- ([xshift=5mm]go.south);
+\node[font=\footnotesize, anchor=west] at ([xshift=6mm,yshift=-16mm]go.south) {\Eclear};
+\draw[flow] ([yshift=2.5mm]go.east) -- node[above, font=\footnotesize] {\Enear} ([yshift=2.5mm]dock.west);
+\draw[flow] ([yshift=-2.5mm]dock.west) -- node[below, font=\footnotesize] {\Efar} ([yshift=-2.5mm]go.east);
+\draw[flow] (dock) -- node[above=1mm, font=\footnotesize] {\Ein} (hold);
+\draw[flow, rounded corners=6pt] (hold.north) -- ++(0,9) -| node[pos=0.25, above, font=\footnotesize] {\Enext} (go.north);
+\draw[flow, draw=bad] (go.south east) -- (end.north west);
+\draw[flow, draw=bad] (dock.south) -- (end.north);
+\draw[flow, draw=bad] (yield.east) -- (end.west);
+
+\begin{scope}[shift={(84,-36)}]
+  \draw[edge, line width=0.9pt, dashed, ->] (0,6) -- (9,6); \node[anchor=west, font=\footnotesize] at (10,6) {\Llearned};
+  \draw[edge, line width=0.9pt, ->] (0,0) -- (9,0); \node[anchor=west, font=\footnotesize] at (10,0) {\Lrule};
+\end{scope}
+\end{tikzpicture}
+\end{document}

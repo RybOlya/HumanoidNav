@@ -1,0 +1,220 @@
+diff --git a/apps/isaaclab.python.kit b/apps/isaaclab.python.kit
+index 5ed38f337..e1f5fa3ae 100644
+--- a/apps/isaaclab.python.kit
++++ b/apps/isaaclab.python.kit
+@@ -28,7 +28,7 @@ keywords = ["experience", "app", "usd"]
+ "isaacsim.core.version" = {}
+ "isaacsim.gui.property" = {}
+ "isaacsim.replicator.behavior" = {}
+-"isaacsim.robot.policy.examples" = {}
++# "isaacsim.robot.policy.examples" removed: requires omni.isaac.ml_archive (excluded in Pixi setups)
+ "isaacsim.robot.schema" = {}
+ "isaacsim.robot.experimental.wheeled_robots" = { optional = true }
+ "isaacsim.robot.wheeled_robots.nodes" = { optional = true }
+@@ -259,7 +259,9 @@ exts."omni.replicator.core".Orchestrator.enabled = false
+ omni.rtx.nre.compositing.rendererHints = 3
+ 
+ # explicitly disable omni.kit.pip_archive to prevent conflicting dependencies
+-app.extensions.excluded = ["omni.kit.pip_archive", "omni.isaac.ml_archive", "isaacsim.pip.newton", "omni.warp.core"]
++# isaacsim.robot.policy.examples is also excluded: it requires omni.isaac.ml_archive
++# which is excluded, causing a fatal dependency-solve failure in Pixi setups.
++app.extensions.excluded = ["omni.kit.pip_archive", "omni.isaac.ml_archive", "isaacsim.pip.newton", "omni.warp.core", "isaacsim.robot.policy.examples"]
+ 
+ [settings.app.livestream]
+ outDirectory = "${data}"
+diff --git a/scripts/reinforcement_learning/rsl_rl/play_rsl_rl.py b/scripts/reinforcement_learning/rsl_rl/play_rsl_rl.py
+index ce7281074..bf53551ba 100644
+--- a/scripts/reinforcement_learning/rsl_rl/play_rsl_rl.py
++++ b/scripts/reinforcement_learning/rsl_rl/play_rsl_rl.py
+@@ -47,6 +47,10 @@ import cli_args  # isort: skip
+ with contextlib.suppress(ImportError):
+     import isaaclab_tasks_experimental  # noqa: F401
+ 
++# HumanoidNav project tasks (G1 room navigation, etc.)
++with contextlib.suppress(ImportError):
++    import humanoidnav_tasks  # noqa: F401
++
+ # -- argparse ----------------------------------------------------------------
+ parser = argparse.ArgumentParser(description="Play a checkpoint of an RL agent from RSL-RL.")
+ parser.add_argument("--video", action="store_true", default=False, help="Record videos during play.")
+diff --git a/scripts/reinforcement_learning/rsl_rl/train_rsl_rl.py b/scripts/reinforcement_learning/rsl_rl/train_rsl_rl.py
+index 78d391196..4e4a82f9b 100644
+--- a/scripts/reinforcement_learning/rsl_rl/train_rsl_rl.py
++++ b/scripts/reinforcement_learning/rsl_rl/train_rsl_rl.py
+@@ -44,6 +44,10 @@ CLI_ARGS = import_local_module("isaaclab_rsl_rl_cli_args", RL_ROOT / "rsl_rl" /
+ with contextlib.suppress(ImportError):
+     import isaaclab_tasks_experimental  # noqa: F401
+ 
++# HumanoidNav project tasks (G1 room navigation, etc.)
++with contextlib.suppress(ImportError):
++    import humanoidnav_tasks  # noqa: F401
++
+ 
+ def _check_rsl_rl_version() -> str:
+     """Check that the installed RSL-RL version is supported."""
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/manager_based/locomotion/velocity/config/g1/agents/rsl_rl_ppo_cfg.py b/source/isaaclab_tasks/isaaclab_tasks/manager_based/locomotion/velocity/config/g1/agents/rsl_rl_ppo_cfg.py
+index f3032231f..2818b7c09 100644
+--- a/source/isaaclab_tasks/isaaclab_tasks/manager_based/locomotion/velocity/config/g1/agents/rsl_rl_ppo_cfg.py
++++ b/source/isaaclab_tasks/isaaclab_tasks/manager_based/locomotion/velocity/config/g1/agents/rsl_rl_ppo_cfg.py
+@@ -54,7 +54,15 @@ class G1FlatPPORunnerCfg(G1RoughPPORunnerCfg):
+     def __post_init__(self):
+         super().__post_init__()
+ 
+-        self.max_iterations = 1500
++        self.max_iterations = 3000  # G1 needs 3000+ (rough preset); 1500 was too few
+         self.experiment_name = "g1_flat"
+         self.actor.hidden_dims = [256, 128, 128]
+         self.critic.hidden_dims = [256, 128, 128]
++
++        # G1 (54 kg tall humanoid) is unstable with the rough-task defaults.
++        # Lower LR + tighter clip + fewer epochs = more stable early learning.
++        self.algorithm.learning_rate = 3e-4   # was 1e-3: too aggressive for G1 flat
++        self.algorithm.clip_param = 0.1        # was 0.2: tighter trust region
++        self.algorithm.num_learning_epochs = 4  # was 5: fewer SGD passes per rollout
++        self.algorithm.desired_kl = 0.008      # was 0.01: more conservative KL target
++        self.algorithm.max_grad_norm = 0.5     # was 1.0: prevent large gradient steps
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/manager_based/locomotion/velocity/config/g1/flat_env_cfg.py b/source/isaaclab_tasks/isaaclab_tasks/manager_based/locomotion/velocity/config/g1/flat_env_cfg.py
+index 02a3b4d12..1a8d99ec7 100644
+--- a/source/isaaclab_tasks/isaaclab_tasks/manager_based/locomotion/velocity/config/g1/flat_env_cfg.py
++++ b/source/isaaclab_tasks/isaaclab_tasks/manager_based/locomotion/velocity/config/g1/flat_env_cfg.py
+@@ -6,6 +6,8 @@
+ from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+ from isaaclab_physx.physics import PhysxCfg
+ 
++from isaaclab.envs import mdp
++from isaaclab.managers import RewardTermCfg as RewTerm
+ from isaaclab.managers import SceneEntityCfg
+ from isaaclab.sim import SimulationCfg
+ from isaaclab.utils.configclass import configclass
+@@ -53,16 +55,39 @@ class G1FlatEnvCfg(G1RoughEnvCfg):
+         self.rewards.lin_vel_z_l2.weight = -0.2
+         self.rewards.action_rate_l2.weight = -0.005
+         self.rewards.dof_acc_l2.weight = -1.0e-7
+-        self.rewards.feet_air_time.weight = 0.75
+-        self.rewards.feet_air_time.params["threshold"] = 0.4
++        self.rewards.feet_air_time.weight = 0.8
++        self.rewards.feet_air_time.params["threshold"] = 0.15  # was 0.4→0.25→0.15: easier to hit early
+         self.rewards.dof_torques_l2.weight = -2.0e-6
+         self.rewards.dof_torques_l2.params["asset_cfg"] = SceneEntityCfg(
+             "robot", joint_names=[".*_hip_.*", ".*_knee_joint"]
+         )
+-        # Commands
+-        self.commands.base_velocity.ranges.lin_vel_x = (0.0, 1.0)
+-        self.commands.base_velocity.ranges.lin_vel_y = (-0.5, 0.5)
+-        self.commands.base_velocity.ranges.ang_vel_z = (-1.0, 1.0)
++        # Moderate smoothness penalty — strong enough to prevent vibration but NOT so
++        # strong that it blocks the rapid joint transitions needed for stepping.
++        # -0.02 caused the robot to "lean without stepping" (gait requires action rate).
++        self.rewards.action_rate_l2.weight = -0.008  # between original -0.005 and too-strong -0.02
++
++        # Fix "split" behaviour: the robot learns that splaying hip_roll is free stability.
++        # Weight -0.1 is too weak; -0.3 makes the split costly without blocking hip motion.
++        self.rewards.joint_deviation_hip.weight = -0.3   # was -0.1; -0.5 was over-penalising
++
++        # Strongly reward stepping — this is the main gait signal.
++        # Default 0.75 is not enough to overcome joint-smoothness penalties.
++        self.rewards.feet_air_time.weight = 2.0   # was 0.75: robot needs clear stepping reward
++
++        # Base height: penalise the root dropping below the nominal standing height.
++        # When the robot does a split the pelvis sinks — this term directly penalises that.
++        # G1 default pelvis height = 0.74 m (see G1_CFG.init_state.pos).
++        self.rewards.base_height_l2 = RewTerm(
++            func=mdp.base_height_l2,
++            weight=-1.0,
++            params={"target_height": 0.74},
++        )
++
++        # Commands — start with easier targets so the robot can first learn balance.
++        # Expand these once base_contact < 0.2 (around iter 1000+).
++        self.commands.base_velocity.ranges.lin_vel_x = (0.0, 0.5)   # was (0.0, 1.0)
++        self.commands.base_velocity.ranges.lin_vel_y = (-0.2, 0.2)   # was (-0.5, 0.5)
++        self.commands.base_velocity.ranges.ang_vel_z = (-0.5, 0.5)   # was (-1.0, 1.0)
+ 
+ 
+ class G1FlatEnvCfg_PLAY(G1FlatEnvCfg):
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/__init__.pyi b/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/__init__.pyi
+index af793c2c2..0705021e2 100644
+--- a/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/__init__.pyi
++++ b/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/__init__.pyi
+@@ -5,10 +5,11 @@
+ 
+ __all__ = [
+     "PreTrainedPolicyActionCfg",
++    "base_forward_vel",
+     "heading_command_error_abs",
+     "position_command_error_tanh",
+ ]
+ 
+ from .pre_trained_policy_action_cfg import PreTrainedPolicyActionCfg
+-from .rewards import heading_command_error_abs, position_command_error_tanh
++from .rewards import base_forward_vel, heading_command_error_abs, position_command_error_tanh
+ from isaaclab.envs.mdp import *
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/pre_trained_policy_action.py b/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/pre_trained_policy_action.py
+index 4857d6371..d0da7ba30 100644
+--- a/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/pre_trained_policy_action.py
++++ b/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/pre_trained_policy_action.py
+@@ -91,6 +91,19 @@ class PreTrainedPolicyAction(ActionTerm):
+     """
+ 
+     def process_actions(self, actions: torch.Tensor):
++        if self.cfg.low_level_cmd_clip is not None:
++            clip = torch.tensor(self.cfg.low_level_cmd_clip, device=actions.device, dtype=actions.dtype)
++            if self.cfg.low_level_cmd_min is not None:
++                lower = torch.tensor(self.cfg.low_level_cmd_min, device=actions.device, dtype=actions.dtype)
++            else:
++                lower = -clip
++            actions = torch.clamp(actions, lower, clip)
++        if self.cfg.low_level_cmd_max_step is not None:
++            step = torch.tensor(self.cfg.low_level_cmd_max_step, device=actions.device, dtype=actions.dtype)
++            prev = self._raw_actions
++            if hasattr(self._env, "episode_length_buf"):
++                prev = torch.where((self._env.episode_length_buf == 0).unsqueeze(1), torch.zeros_like(prev), prev)
++            actions = prev + torch.clamp(actions - prev, -step, step)
+         self._raw_actions[:] = actions
+ 
+     def apply_actions(self):
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/pre_trained_policy_action_cfg.py b/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/pre_trained_policy_action_cfg.py
+index 49cf75281..927a3fc68 100644
+--- a/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/pre_trained_policy_action_cfg.py
++++ b/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/pre_trained_policy_action_cfg.py
+@@ -36,3 +36,17 @@ class PreTrainedPolicyActionCfg(ActionTermCfg):
+ 
+     debug_vis: bool = True
+     """Whether to visualize debug information. Defaults to False."""
++
++    # Optional clipping for the velocity commands sent to the low-level walker.
++    # Set these to the walker's training range to prevent out-of-distribution commands
++    # from destabilising it during early nav exploration (when std is still large).
++    # Format: [vx_max, vy_max, wz_max].  None = no clipping.
++    low_level_cmd_clip: list[float] | None = None
++    """Upper bound for each velocity command dim [vx, vy, wz]. None = unclipped."""
++
++    low_level_cmd_min: list[float] | None = None
++    """Lower bound for each velocity command dim [vx, vy, wz]. None = negative of the upper bound."""
++
++    low_level_cmd_max_step: list[float] | None = None
++    """Largest change of each command dim per policy step [m/s, m/s, rad/s]; commands start from
++    zero at episode start. None = no rate limit."""
+diff --git a/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/rewards.py b/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/rewards.py
+index 8490bbb52..557830dbf 100644
+--- a/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/rewards.py
++++ b/source/isaaclab_tasks/isaaclab_tasks/manager_based/navigation/mdp/rewards.py
+@@ -26,3 +26,18 @@ def heading_command_error_abs(env: ManagerBasedRLEnv, command_name: str) -> torc
+     command = env.command_manager.get_command(command_name)
+     heading_b = command[:, 3]
+     return heading_b.abs()
++
++
++def base_forward_vel(env: ManagerBasedRLEnv, asset_cfg: "SceneEntityCfg" = None) -> "torch.Tensor":
++    """Reward forward (x-axis) linear velocity of the robot base.
++
++    Positive reward for moving forward breaks the "stand still" local minimum
++    that arises when the termination penalty makes exploration costly.
++    """
++    import torch
++    from isaaclab.managers import SceneEntityCfg as _SceneEntityCfg
++    if asset_cfg is None:
++        asset_cfg = _SceneEntityCfg("robot")
++    asset = env.scene[asset_cfg.name]
++    # root_lin_vel_b: linear velocity in the robot's body frame, x = forward
++    return asset.data.root_lin_vel_b.torch[:, 0].clamp(min=0.0)  # only reward positive forward vel

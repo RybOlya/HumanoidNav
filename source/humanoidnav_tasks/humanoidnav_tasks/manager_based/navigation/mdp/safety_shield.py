@@ -82,3 +82,61 @@ class DepthSafetyShield:
         cmd[:, :2] = v * scale.unsqueeze(1)
         self.last_free, self.last_scale = free, scale
         return cmd
+
+
+class LidarSafetyShield:
+    """Speed cap from a 360 deg head lidar (the G1 carries a Livox MID-360), independent of the camera.
+
+    Points between ``obstacle_z`` give the distance ``d`` the body disc can travel along the commanded
+    (v_x, v_y) before touching one, and the translational speed is capped at
+    ``max(0, (d - stop_distance) / time_horizon)``; walking past a rack or a person is not limited. The scan covers all directions, so lateral
+    and backward commands are protected too and are not capped. A cap below ``stop_below`` becomes a
+    full stop, because a walker with a minimum gait speed would otherwise round it up.
+    """
+
+    def __init__(
+        self,
+        cmd_min: list[float],
+        cmd_max: list[float],
+        device,
+        robot_radius: float = 0.25,
+        corridor_margin: float = 0.03,
+        stop_distance: float = 0.10,
+        time_horizon: float = 0.6,
+        obstacle_z: tuple[float, float] = (0.06, 1.8),
+        stop_below: float = 0.0,
+    ):
+        self.cmd_min = torch.tensor(cmd_min, device=device)
+        self.cmd_max = torch.tensor(cmd_max, device=device)
+        self.radius, self.margin = robot_radius, corridor_margin
+        self.stop, self.horizon = stop_distance, time_horizon
+        self.z_lo, self.z_hi = obstacle_z
+        self.stop_below = stop_below
+        self.last_free = None
+        self.last_scale = None
+
+    @torch.no_grad()
+    def __call__(self, cmd: torch.Tensor, pts: torch.Tensor, valid: torch.Tensor,
+                 base_pos: torch.Tensor, base_quat: torch.Tensor) -> torch.Tensor:
+        """``cmd`` (B, 3), lidar hits ``pts`` (B, R, 3) world with ``valid`` (B, R) -> safe command (B, 3)."""
+        cmd = torch.maximum(torch.minimum(cmd, self.cmd_max), self.cmd_min).clone()
+        valid = valid & (pts[..., 2] > self.z_lo) & (pts[..., 2] < self.z_hi)
+        rel = pts - base_pos[:, None, :]
+        rel = math_utils.quat_apply_inverse(math_utils.yaw_quat(base_quat).unsqueeze(1).expand(-1, rel.shape[1], 4), rel)
+        v = cmd[:, :2]
+        speed = v.norm(dim=1)
+        u = torch.where((speed > 1e-3).unsqueeze(1), v / speed.clamp_min(1e-3).unsqueeze(1),
+                        torch.tensor([1.0, 0.0], device=v.device).expand_as(v))
+        along = rel[..., 0] * u[:, :1] + rel[..., 1] * u[:, 1:]
+        lat = (rel[..., 0] * u[:, 1:] - rel[..., 1] * u[:, :1]).abs()
+        r = self.radius + self.margin
+        # travel until the body disc touches the point; points the disc would only pass do not count
+        hit = valid & (along > 0) & (lat < r)
+        reach = along - torch.sqrt((r * r - lat * lat).clamp_min(0.0))
+        free = torch.where(hit, reach, torch.full_like(along, 1e3)).min(dim=1).values
+        v_max = ((free - self.stop) / self.horizon).clamp_min(0.0)
+        v_max = torch.where(v_max < self.stop_below, torch.zeros_like(v_max), v_max)
+        scale = torch.where(speed > v_max, v_max / speed.clamp_min(1e-6), torch.ones_like(speed))
+        cmd[:, :2] = v * scale.unsqueeze(1)
+        self.last_free, self.last_scale = free, scale
+        return cmd

@@ -58,3 +58,25 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_warehouse_ppo_cfg:G1WarehouseNavPPORunnerCfg",
     },
 )
+
+# Stair walker: perceptive velocity-command locomotion on procedural stairs (the separate skill
+# under the navigator where SONIC can't go)
+gym.register(
+    id="Isaac-Stairs-Walker-G1-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stairs_env_cfg:G1StairsEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_stairs_ppo_cfg:G1StairsPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="Isaac-Stairs-Walker-G1-Play-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stairs_env_cfg:G1StairsEnvCfg_PLAY",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_stairs_ppo_cfg:G1StairsPPORunnerCfg",
+    },
+)
