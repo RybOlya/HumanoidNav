@@ -18,7 +18,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Mm, Pt
 from PIL import Image, ImageDraw, ImageFont
 
-HERE = Path("/home/orybe/HumanoidNav/article")
+HERE = Path(__file__).resolve().parent
 DOCX = HERE / "rybenchuk_epizodni_dani.docx"
 FIG = HERE / "fig1.png"
 

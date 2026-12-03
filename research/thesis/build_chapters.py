@@ -7,7 +7,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor, Twips
 
-OUT = "/home/orybe/HumanoidNav/thesis/МКР_Рибенчук_розділи.docx"
+OUT = "/home/orybe/HumanoidNav/research/thesis/МКР_Рибенчук_розділи.docx"
 
 
 def font(run, size=14, bold=False, italic=False):

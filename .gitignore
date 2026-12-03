@@ -50,7 +50,7 @@ research/zapyska/poyasnyuvalna_zapyska_rybenchuk*.docx
 research/zapyska/poyasnyuvalna_zapyska_rybenchuk*.pdf
 research/zapyska/formulas/auto/
 research/*.docx
-article/**/*.pdf
+research/article/**/*.pdf
 .~lock.*
 *.tmp
 
@@ -58,6 +58,9 @@ article/**/*.pdf
 .vscode/
 .idea/
 .DS_Store
-article/*.docx
-article/*.tif
-thesis/*.docx
+research/article/*.docx
+research/article/*.tif
+research/thesis/*.docx
+
+# third-party pretrained weights (downloaded by Isaac Lab on demand)
+.pretrained_checkpoints/
